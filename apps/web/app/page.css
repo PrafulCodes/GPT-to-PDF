@@ -210,20 +210,7 @@
   color: #64748b;
 }
 
-.comparison-positive span:first-child {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 9999px;
-  background: rgba(16, 185, 129, 0.12);
-  color: #059669;
-  flex-shrink: 0;
-  font-size: 12px;
-  margin-top: 1px;
-}
-
+.comparison-positive span:first-child,
 .comparison-negative span:first-child {
   display: inline-flex;
   align-items: center;
@@ -231,11 +218,19 @@
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: rgba(148, 163, 184, 0.14);
-  color: #94a3b8;
   flex-shrink: 0;
   font-size: 12px;
   margin-top: 1px;
+}
+
+.comparison-positive span:first-child {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+
+.comparison-negative span:first-child {
+  background: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
 }
 
 .step-grid,

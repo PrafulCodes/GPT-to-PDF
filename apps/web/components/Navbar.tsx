@@ -8,7 +8,6 @@ export default function Navbar() {
         <a href="/" className="navbar-brand">GPT to PDF</a>
         <div className="navbar-links">
           <a href="/how-to-use" className="navbar-link">How to use</a>
-          <a href="/#faq" className="navbar-link">FAQ</a>
           <a href="/blog" className="navbar-link">Guides</a>
           <a href="/contact" className="navbar-link">Contact</a>
         </div>

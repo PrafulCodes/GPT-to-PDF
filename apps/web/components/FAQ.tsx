@@ -1,13 +1,13 @@
 'use client';
-import React, { useState } from 'react';
 
+import React, { useState } from 'react';
 import { FAQ_ITEMS } from '../lib/seo';
 
 export default function FAQ() {
   const [open, setOpen] = useState<number | null>(0);
 
-  function toggle(i: number) {
-    setOpen(open === i ? null : i);
+  function toggle(index: number) {
+    setOpen((current) => (current === index ? null : index));
   }
 
   return (
@@ -18,36 +18,45 @@ export default function FAQ() {
       </div>
 
       <div className="faq-container">
-        {FAQ_ITEMS.map((f, i) => (
-          <div key={f.q} className="faq-item">
+        {FAQ_ITEMS.map((item, index) => (
+          <div key={item.q} className="faq-item">
             <button
-              id={`faq-${i}`}
-              onClick={() => toggle(i)}
-              aria-expanded={open === i}
-              aria-controls={`faq-panel-${i}`}
+              id={`faq-${index}`}
+              onClick={() => toggle(index)}
+              aria-expanded={open === index}
+              aria-controls={`faq-panel-${index}`}
               className="faq-trigger"
             >
-              <span>{f.q}</span>
+              <span>{item.q}</span>
               <svg
-                style={{ transform: open === i ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform var(--transition-base)' }}
+                style={{
+                  transform: open === index ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform var(--transition-base)'
+                }}
                 width="16"
                 height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
-                aria-hidden
+                aria-hidden="true"
               >
-                <path d="M6 9l6 6 6-6" stroke="var(--color-text-tertiary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <path
+                  d="M6 9l6 6 6-6"
+                  stroke="var(--color-text-tertiary)"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
               </svg>
             </button>
 
             <div
-              id={`faq-panel-${i}`}
+              id={`faq-panel-${index}`}
               role="region"
-              aria-labelledby={`faq-${i}`}
-              className={`faq-panel ${open === i ? 'faq-open' : ''}`}
+              aria-labelledby={`faq-${index}`}
+              className={`faq-panel ${open === index ? 'faq-open' : ''}`}
             >
-              <div style={{ paddingTop: open === i ? 'var(--space-3)' : 0 }}>{f.a}</div>
+              <div style={{ paddingTop: open === index ? 'var(--space-3)' : 0 }}>{item.a}</div>
             </div>
           </div>
         ))}

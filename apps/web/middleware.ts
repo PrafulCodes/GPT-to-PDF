@@ -16,10 +16,12 @@ export function middleware(request: NextRequest) {
     .split(',')[0]
     .trim()
     .toLowerCase();
+  const hostname = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.split(':')[0];
+  const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
 
   let changed = false;
 
-  if (host !== CANONICAL_HOST || protocol !== 'https') {
+  if (!isLocalhost && (host !== CANONICAL_HOST || protocol !== 'https')) {
     url.protocol = 'https:';
     url.hostname = CANONICAL_HOST;
     url.port = '';
