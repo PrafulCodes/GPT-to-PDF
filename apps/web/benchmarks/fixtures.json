@@ -1,0 +1,570 @@
+{
+  "fixtures": [
+    {
+      "id": "mixed-formatting",
+      "category": "markdown-code-math-table",
+      "title": "Synthetic Mixed Formatting",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>Synthetic question: how does this example work?</p><pre><code class=\"language-js\">const value = 42;\nconsole.log(value);</code></pre>"
+        },
+        {
+          "role": "assistant",
+          "html": "<h2>Plan</h2><p>Use a short, deterministic response.</p><ul><li>Keep the original order.</li><li>Preserve the code.</li></ul><blockquote><p>This is a synthetic quotation.</p></blockquote><p>Equation: $x^2 + y^2 = 1$.</p><p>$$\\sum_{n=1}^{3} n = 6$$</p><table><thead><tr><th>Kind</th><th>Value</th></tr></thead><tbody><tr><td>Fixture</td><td>offline</td></tr></tbody></table><p><a href=\"https://example.invalid/reference\">Reference link</a></p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Synthetic question",
+        "const value = 42;",
+        "console.log(value);",
+        "Plan",
+        "Use a short, deterministic response.",
+        "Keep the original order.",
+        "Preserve the code.",
+        "This is a synthetic quotation.",
+        "Equation: x2 + y 2 = 1",
+        "∑",
+        "n = 6",
+        "n=1",
+        "Kind",
+        "Fixture",
+        "offline",
+        "Reference link"
+      ]
+    },
+    {
+      "id": "multilingual-rtl",
+      "category": "unicode-cjk-rtl",
+      "title": "Synthetic Multilingual Conversation",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>Unicode marker: café, Ελληνικά, 日本語, 中文, 한국어.</p>"
+        },
+        {
+          "role": "assistant",
+          "html": "<p>Arabic text: مرحبا بالعالم.</p><p>Japanese: こんにちは。 Chinese: 你好。 Korean: 안녕하세요.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Unicode marker",
+        "café",
+        "Ελληνικά",
+        "日本語",
+        "中文",
+        "한국어",
+        "Arabic text",
+        "مرحبا",
+        "Japanese",
+        "こんにちは",
+        "Chinese",
+        "你好",
+        "Korean",
+        "안녕하세요"
+      ]
+    },
+    {
+      "id": "long-conversation",
+      "category": "long-synthetic-text",
+      "title": "Synthetic Long Conversation",
+      "repeat": 3,
+      "turns": 20,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>Long fixture opening marker. This repeated synthetic paragraph exercises parsing, normalization, pagination, and text preservation without containing user conversation data.</p><ol><li>First deterministic item.</li><li>Second deterministic item.</li></ol>"
+        },
+        {
+          "role": "assistant",
+          "html": "<p>Long fixture response marker. The renderer should keep every message boundary and maintain reading order across pages.</p><pre><code>function fixtureMessage(index) { return `message-${index}`; }</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "Long fixture opening marker",
+        "First deterministic item",
+        "Second deterministic item",
+        "Long fixture response marker",
+        "function fixtureMessage"
+      ],
+      "expectedMarkerCounts": {
+        "Long fixture opening marker": 30,
+        "First deterministic item": 30,
+        "Second deterministic item": 30,
+        "Long fixture response marker": 30,
+        "function fixtureMessage": 30
+      }
+    },
+    {
+      "id": "plain-text-short",
+      "category": "plain-text",
+      "title": "Synthetic Plain Text",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>What is a concise project summary?</p>"
+        },
+        {
+          "role": "assistant",
+          "html": "<p>This synthetic project converts conversations into documents.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "What is a concise project summary",
+        "This synthetic project converts conversations into documents"
+      ]
+    },
+    {
+      "id": "plain-text-paragraph",
+      "category": "plain-text-long-paragraph",
+      "title": "Synthetic Plain Text Paragraph",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>This paragraph is intentionally longer than a short sentence so the PDF renderer must preserve its words, wrap lines naturally, and keep the final phrase visible at the end of the message.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "This paragraph is intentionally longer",
+        "keep the final phrase visible"
+      ]
+    },
+    {
+      "id": "markdown-headings",
+      "category": "markdown-headings",
+      "title": "Synthetic Markdown Headings",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<h1>Overview marker</h1><p>Opening section.</p><h2>Details marker</h2><p>Closing section.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Overview marker",
+        "Opening section",
+        "Details marker",
+        "Closing section"
+      ]
+    },
+    {
+      "id": "markdown-nested-lists",
+      "category": "markdown-lists",
+      "title": "Synthetic Nested Lists",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<ol><li>First outer item<ul><li>Nested item alpha</li><li>Nested item beta</li></ul></li><li>Second outer item</li></ol>"
+        }
+      ],
+      "expectedMarkers": [
+        "First outer item",
+        "Nested item alpha",
+        "Nested item beta",
+        "Second outer item"
+      ]
+    },
+    {
+      "id": "markdown-blockquote",
+      "category": "markdown-blockquote",
+      "title": "Synthetic Blockquote",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<blockquote><p>Quoted marker text.</p><p>Second quotation line.</p></blockquote>"
+        }
+      ],
+      "expectedMarkers": [
+        "Quoted marker text",
+        "Second quotation line"
+      ]
+    },
+    {
+      "id": "markdown-links",
+      "category": "markdown-links",
+      "title": "Synthetic Links",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>External reference marker: <a href=\"https://example.invalid/reference\">reference label</a>.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "External reference marker",
+        "reference label"
+      ]
+    },
+    {
+      "id": "markdown-emphasis",
+      "category": "markdown-emphasis",
+      "title": "Synthetic Emphasis",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p><strong>Strong marker</strong>, <em>emphasis marker</em>, and <del>deleted marker</del>.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Strong marker",
+        "emphasis marker",
+        "deleted marker"
+      ]
+    },
+    {
+      "id": "code-javascript",
+      "category": "code-javascript",
+      "title": "Synthetic JavaScript Code",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code class=\"language-js\">function add(left, right) { return left + right; }\nconsole.log(add(2, 3));</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "function add",
+        "console.log(add(2, 3))"
+      ]
+    },
+    {
+      "id": "code-python",
+      "category": "code-python",
+      "title": "Synthetic Python Code",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code class=\"language-python\">def greet(name):\n    return f\"Hello, {name}!\"\n\nprint(greet(\"reader\"))</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "def greet(name)",
+        "print(greet"
+      ]
+    },
+    {
+      "id": "code-sql",
+      "category": "code-sql",
+      "title": "Synthetic SQL Code",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code class=\"language-sql\">SELECT label, total\nFROM sample_data\nWHERE total &gt; 0\nORDER BY label;</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "SELECT label",
+        "FROM sample_data",
+        "ORDER BY label"
+      ]
+    },
+    {
+      "id": "code-json",
+      "category": "code-json",
+      "title": "Synthetic JSON Code",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code class=\"language-json\">{\n  \"status\": \"ready\",\n  \"count\": 3\n}</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "status",
+        "ready",
+        "count"
+      ]
+    },
+    {
+      "id": "code-html",
+      "category": "code-html",
+      "title": "Synthetic HTML Code",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code class=\"language-html\">&lt;main&gt;\n  &lt;p&gt;HTML marker&lt;/p&gt;\n&lt;/main&gt;</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "main",
+        "HTML marker"
+      ]
+    },
+    {
+      "id": "code-shell",
+      "category": "code-shell",
+      "title": "Synthetic Shell Code",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code class=\"language-bash\">printf 'baseline output\\n'</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "printf",
+        "baseline output"
+      ]
+    },
+    {
+      "id": "code-long-line",
+      "category": "code-long-line",
+      "title": "Synthetic Long Code Line",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<pre><code>const diagnosticLabel = \"This deliberately long line checks code wrapping without requiring horizontal clipping or hidden characters.\";</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "diagnosticLabel",
+        "without requiring horizontal clipping"
+      ]
+    },
+    {
+      "id": "code-multiple-blocks",
+      "category": "code-multiple-blocks",
+      "title": "Synthetic Multiple Code Blocks",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<pre><code>const first = 1;</code></pre><p>Between-block marker.</p><pre><code>const second = 2;</code></pre>"
+        }
+      ],
+      "expectedMarkers": [
+        "const first = 1",
+        "Between-block marker",
+        "const second = 2"
+      ]
+    },
+    {
+      "id": "table-basic",
+      "category": "table-basic",
+      "title": "Synthetic Basic Table",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<table><thead><tr><th>Label</th><th>Count</th></tr></thead><tbody><tr><td>Alpha</td><td>7</td></tr></tbody></table>"
+        }
+      ],
+      "expectedMarkers": [
+        "Label",
+        "Count",
+        "Alpha",
+        "7"
+      ]
+    },
+    {
+      "id": "table-wide",
+      "category": "table-wide",
+      "title": "Synthetic Wide Table",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<table><thead><tr><th>Column A</th><th>Column B</th><th>Column C</th><th>Column D</th></tr></thead><tbody><tr><td>Value A</td><td>Value B</td><td>Value C</td><td>Value D</td></tr></tbody></table>"
+        }
+      ],
+      "expectedMarkers": [
+        "Column A",
+        "Column B",
+        "Column C",
+        "Column D",
+        "Value A",
+        "Value D"
+      ]
+    },
+    {
+      "id": "table-multiline",
+      "category": "table-multiline",
+      "title": "Synthetic Multiline Table",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<table><thead><tr><th>Topic</th><th>Description</th></tr></thead><tbody><tr><td>First row</td><td>Short detail</td></tr><tr><td>Second row</td><td>A longer cell with enough words to wrap within its column.</td></tr></tbody></table>"
+        }
+      ],
+      "expectedMarkers": [
+        "Topic",
+        "Description",
+        "First row",
+        "Short detail",
+        "Second row",
+        "wrap within its column"
+      ]
+    },
+    {
+      "id": "math-inline",
+      "category": "math-inline",
+      "title": "Synthetic Inline Mathematics",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>Inline math marker: $a + b = c$.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Inline math marker"
+      ]
+    },
+    {
+      "id": "math-display",
+      "category": "math-display",
+      "title": "Synthetic Display Mathematics",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>Display math marker.</p><p>$$\\int_0^1 x\\,dx = \\frac{1}{2}$$</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Display math marker"
+      ]
+    },
+    {
+      "id": "math-multiple-expressions",
+      "category": "math-multiple-expressions",
+      "title": "Synthetic Multiple Equations",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>First equation marker: $a^2 + b^2 = c^2$.</p><p>Second equation marker: $x + y = z$.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "First equation marker",
+        "Second equation marker"
+      ]
+    },
+    {
+      "id": "math-geometry",
+      "category": "math-geometry",
+      "title": "Synthetic Geometry Equation",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>Geometry marker: $A = \\pi r^2$.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Geometry marker"
+      ]
+    },
+    {
+      "id": "unicode-emoji",
+      "category": "unicode-emoji",
+      "title": "Synthetic Emoji Text",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>Emoji marker: 🌱 📄 ✅.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Emoji marker",
+        "🌱",
+        "📄",
+        "✅"
+      ]
+    },
+    {
+      "id": "unicode-cjk",
+      "category": "unicode-cjk",
+      "title": "Synthetic CJK Text",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>Japanese: 文章を正しく読みます。 Chinese: 测试文本完整性。</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Japanese",
+        "文章を正しく読みます",
+        "Chinese",
+        "测试文本完整性"
+      ]
+    },
+    {
+      "id": "unicode-rtl",
+      "category": "unicode-rtl",
+      "title": "Synthetic Right-to-Left Text",
+      "repeat": 1,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>Right-to-left marker: مرحبا بالعالم. שלום עולם.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Right-to-left marker",
+        "שלום",
+        "مرحبا"
+      ]
+    },
+    {
+      "id": "many-short-turns",
+      "category": "many-short-turns",
+      "title": "Synthetic Short Turns",
+      "repeat": 1,
+      "turns": 30,
+      "messages": [
+        {
+          "role": "user",
+          "html": "<p>Short question marker.</p>"
+        },
+        {
+          "role": "assistant",
+          "html": "<p>Short answer marker.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Short question marker",
+        "Short answer marker"
+      ],
+      "expectedMarkerCounts": {
+        "Short question marker": 15,
+        "Short answer marker": 15
+      }
+    },
+    {
+      "id": "paragraph-pagination",
+      "category": "repeated-paragraphs",
+      "title": "Synthetic Repeated Paragraphs",
+      "repeat": 8,
+      "messages": [
+        {
+          "role": "assistant",
+          "html": "<p>Repeated paragraph pagination marker. Each copy remains selectable text and should preserve its reading order.</p>"
+        }
+      ],
+      "expectedMarkers": [
+        "Repeated paragraph pagination marker",
+        "preserve its reading order"
+      ],
+      "expectedMarkerCounts": {
+        "Repeated paragraph pagination marker": 8,
+        "preserve its reading order": 8
+      }
+    }
+  ]
+}

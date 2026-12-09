@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { Page } from 'puppeteer';
 import {
   createPdfDeadline,
   buildHtml,
   generatePdf,
   markdownToHtml,
-  normalizeLatexDelimiters,
-  renderMessagesHtml,
-  restoreRenderedMathSource
+  renderMessagesHtml
 } from './generate-pdf';
+import { normalizeLatexDelimiters } from './markdown-processing';
+import { restoreRenderedMathSource } from './chatgpt-source-adapter';
+import type { CanonicalDocument, CanonicalMessage } from './canonical-document';
 import { renderMath, renderMathSource } from './math-renderer';
 import { getConversationStats } from './parse-chat';
 import { bytesToMegabytes, getPdfGenerationStats } from './pdf-stats';
@@ -17,6 +19,21 @@ import {
   getExportErrorMessage,
   getLoadingNotice
 } from '../components/HeroInputCard';
+
+function canonicalDocument(
+  title: string,
+  messages: Array<{ role: CanonicalMessage['role']; markdown: string }>
+): CanonicalDocument {
+  return {
+    schemaVersion: 1,
+    title,
+    warnings: [],
+    messages: messages.map((message) => ({
+      role: message.role,
+      blocks: [{ type: 'markdown', markdown: message.markdown }]
+    }))
+  };
+}
 
 test('normalizes all supported delimiter styles without changing TeX', () => {
   const source = String.raw`\(\frac{a+b}{c+d}\) and \[\sum_{n=1}^{\infty}\frac{1}{n^2}\]`;
@@ -133,7 +150,7 @@ test('recovers MathJax source before sanitizing its SVG output', () => {
 
 test('includes local math fonts and print-safe equation rules in the PDF document', async () => {
   const html = await buildHtml(
-    { title: 'Print fixture', messages: [{ role: 'assistant', html: '<p>$$\\frac{a}{b}$$</p>' }] },
+    canonicalDocument('Print fixture', [{ role: 'assistant', markdown: '$$\\frac{a}{b}$$' }]),
     createPdfDeadline(10_000)
   );
 
@@ -161,9 +178,9 @@ test('does not present an in-memory counter when persistent stats are unavailabl
 });
 
 test('renders large conversations with bounded workers and preserves message order', async () => {
-  const messages = Array.from({ length: 80 }, (_, index) => ({
+  const messages: CanonicalMessage[] = Array.from({ length: 80 }, (_, index) => ({
     role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
-    html: `<p>Message ${index}</p>`
+    blocks: [{ type: 'markdown', markdown: `Message ${index}` }]
   }));
 
   const rendered = await renderMessagesHtml(messages, createPdfDeadline(10_000));
@@ -174,14 +191,17 @@ test('renders large conversations with bounded workers and preserves message ord
 
 test('stops rendering when the export deadline expires', async () => {
   await assert.rejects(
-    () => renderMessagesHtml([{ role: 'user', html: '<p>Too late</p>' }], createPdfDeadline(-1)),
+    () => renderMessagesHtml(
+      [{ role: 'user', blocks: [{ type: 'markdown', markdown: 'Too late' }] }],
+      createPdfDeadline(-1)
+    ),
     /safe execution budget/
   );
 });
 
 test('reports an expired PDF deadline before launching Chromium', async () => {
   const result = await generatePdf(
-    { title: 'Expired', messages: [{ role: 'user', html: '<p>Too late</p>' }] },
+    canonicalDocument('Expired', [{ role: 'user', markdown: 'Too late' }]),
     30_000,
     createPdfDeadline(-1)
   );
@@ -193,10 +213,97 @@ test('reports an expired PDF deadline before launching Chromium', async () => {
   }
 });
 
+test('cancels a pending Chromium page render and closes only its request page', async () => {
+  const controller = new AbortController();
+  let markRenderStarted!: () => void;
+  let finishRender!: () => void;
+  let closeCalls = 0;
+  const renderStarted = new Promise<void>((resolve) => {
+    markRenderStarted = resolve;
+  });
+  const page = {
+    close: async () => {
+      closeCalls += 1;
+      finishRender();
+    },
+    setContent: async () => {
+      markRenderStarted();
+      await new Promise<void>((resolve) => {
+        finishRender = resolve;
+      });
+    },
+    evaluate: async () => undefined,
+    waitForFunction: async () => undefined,
+    pdf: async () => Buffer.from('%PDF-1.4')
+  } as unknown as Page;
+  const browserProvider = async () => ({ newPage: async () => page });
+
+  const generation = generatePdf(
+    canonicalDocument('Cancelled render', [{ role: 'assistant', markdown: 'Cancelled render' }]),
+    5000,
+    createPdfDeadline(5000),
+    controller.signal,
+    browserProvider
+  );
+  await renderStarted;
+  controller.abort();
+
+  const result = await generation;
+
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.stage, 'cancelled');
+  assert.equal(closeCalls, 1);
+});
+
+test('closes a Chromium page created after its request has already cancelled', async () => {
+  const controller = new AbortController();
+  let markNewPageStarted!: () => void;
+  let resolveNewPage!: (page: Page) => void;
+  let markPageClosed!: () => void;
+  let closeCalls = 0;
+  const newPageStarted = new Promise<void>((resolve) => {
+    markNewPageStarted = resolve;
+  });
+  const pageClosed = new Promise<void>((resolve) => {
+    markPageClosed = resolve;
+  });
+  const pendingPage = new Promise<Page>((resolve) => {
+    resolveNewPage = resolve;
+  });
+  const browserProvider = async () => ({
+    newPage: () => {
+      markNewPageStarted();
+      return pendingPage;
+    }
+  });
+  const generation = generatePdf(
+    canonicalDocument('Late page', [{ role: 'assistant', markdown: 'Late page' }]),
+    5000,
+    createPdfDeadline(5000),
+    controller.signal,
+    browserProvider
+  );
+  await newPageStarted;
+  controller.abort();
+
+  const result = await generation;
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.stage, 'cancelled');
+
+  resolveNewPage({
+    close: async () => {
+      closeCalls += 1;
+      markPageClosed();
+    }
+  } as unknown as Page);
+  await pageClosed;
+  assert.equal(closeCalls, 1);
+});
+
 test('propagates rendering failures instead of producing a partial document', async () => {
   await assert.rejects(
     () => renderMessagesHtml(
-      [{ role: 'assistant', html: '<p>Broken $$\\notacommand$$</p>' }],
+      [{ role: 'assistant', blocks: [{ type: 'markdown', markdown: 'Broken $$\\notacommand$$' }] }],
       createPdfDeadline(10_000),
       1,
       async () => {
@@ -208,10 +315,13 @@ test('propagates rendering failures instead of producing a partial document', as
 });
 
 test('isolates concurrent conversation renders and preserves each result order', async () => {
-  const conversations = Array.from({ length: 3 }, (_, conversationIndex) =>
+  const conversations: CanonicalMessage[][] = Array.from({ length: 3 }, (_, conversationIndex) =>
     Array.from({ length: 25 }, (_, messageIndex) => ({
       role: 'assistant' as const,
-      html: `<p>Conversation ${conversationIndex} message ${messageIndex}</p>`
+      blocks: [{
+        type: 'markdown' as const,
+        markdown: `Conversation ${conversationIndex} message ${messageIndex}`
+      }]
     }))
   );
 

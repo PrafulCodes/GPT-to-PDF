@@ -250,6 +250,41 @@ test('stops immediately when the caller has cancelled the request', async () => 
   assert.equal(calls, 0);
 });
 
+test('cancels a pending response-body read when the caller aborts', async () => {
+  const controller = new AbortController();
+  const response = new Response(new ReadableStream<Uint8Array>({ start() {} }));
+  const pending = readHtmlWithCap(response, controller.signal);
+  controller.abort();
+
+  const result = await pending;
+
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.status, 0);
+});
+
+test('cancels retry backoff without starting another upstream attempt', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(null, { status: 503 });
+  };
+  const abortTimer = setTimeout(() => controller.abort(), 10);
+
+  try {
+    const result = await fetchChatPage(sharedUrl, 1000, {
+      signal: controller.signal,
+      sleep: () => new Promise<void>(() => {})
+    });
+
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.reason, 'Fetch cancelled');
+    assert.equal(calls, 1);
+  } finally {
+    clearTimeout(abortTimer);
+  }
+});
+
 test('follows safe redirects', async () => {
   const requested: string[] = [];
   globalThis.fetch = async (input) => {

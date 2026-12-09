@@ -12,9 +12,18 @@ import rehypeStringify from 'rehype-stringify';
 import puppeteerCore from 'puppeteer-core';
 import fs from 'fs';
 import path from 'path';
-import { ParsedConversation, getConversationStats } from './parse-chat';
 import { creatorName, creatorUrl, siteHost, siteUrl } from './branding';
 import { renderMathSource } from './math-renderer';
+import { logSecurityEvent } from './security';
+import {
+  validateCanonicalDocument,
+  type CanonicalDocument,
+  type CanonicalMessage
+} from './canonical-document';
+import {
+  normalizeMarkdownSource,
+  normalizeLatexDelimiters
+} from './markdown-processing';
 
 export type PdfTiming = {
   htmlGenerationMs: number;
@@ -23,7 +32,7 @@ export type PdfTiming = {
   pdfGenerateMs: number;
 };
 
-export type PdfFailureStage = 'deadline' | 'html_generation' | 'chromium_launch' | 'page_render' | 'pdf_generation';
+export type PdfFailureStage = 'cancelled' | 'deadline' | 'html_generation' | 'chromium_launch' | 'page_render' | 'pdf_generation';
 
 export type PdfDeadline = {
   at: number;
@@ -50,50 +59,6 @@ function escapeHtml(input: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function sanitizeMessageHtml(html: string): string {
-  if (!html) return '';
-
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, '')
-    .replace(/<(?:meta|link|canvas|template)[^>]*>/gi, '')
-    .replace(/(?:<br\s*\/?>\s*){3,}/gi, '<br/><br/>')
-    .replace(/(?:\s*<p>\s*(?:&nbsp;|<br\s*\/?>|\s)*<\/p>\s*)+/gi, '')
-    .trim();
-}
-
-export function restoreRenderedMathSource(html: string): string {
-  if (!html) return '';
-
-  const $ = load(`<div id="root">${html}</div>`, undefined, false);
-  const root = $('#root');
-
-  // ChatGPT may return already-rendered KaTeX. Removing it loses the original
-  // TeX, so recover the source annotation before the Markdown pass.
-  root.find('.katex-display').each((_, element) => {
-    const source = $(element).find('annotation[encoding="application/x-tex"]').first().text();
-    if (source) $(element).replaceWith(`$$${source}$$`);
-  });
-  root.find('.katex').each((_, element) => {
-    if ($(element).closest('.katex-display').length > 0) return;
-    const source = $(element).find('annotation[encoding="application/x-tex"]').first().text();
-    if (source) $(element).replaceWith(`$${source}$`);
-  });
-
-  // MathJax output has the same source in an annotation. Preserve it too.
-  root.find('.MathJax_Display, .MathJax').each((_, element) => {
-    const source = $(element).find('annotation[encoding="application/x-tex"]').first().text();
-    if (source) $(element).replaceWith($(element).hasClass('MathJax_Display') ? `$$${source}$$` : `$${source}$`);
-  });
-
-  root.find('math, annotation, semantics').remove();
-
-  return root.html()?.trim() || '';
 }
 
 function stylizeAcademicHtml(html: string): string {
@@ -153,15 +118,6 @@ function stylizeAcademicHtml(html: string): string {
   return root.html()?.trim() || '';
 }
 
-export function normalizeMarkdownSource(input: string): string {
-  return input
-    .replace(/\r\n?/g, '\n')
-    .replace(/\u00a0/g, ' ')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 function stripChatWritingWrappers(source: string): string {
   let insideWritingWrapper = false;
   const lines: string[] = [];
@@ -209,19 +165,6 @@ function protectMarkdownCode(source: string): { source: string; restore: (value:
  * Leaves existing $$...$$ and $...$ untouched.
  * Uses non-greedy matching with dotAll so multiline equations are captured.
  */
-function normalizeLatexEnvironments(source: string): string {
-  return source.replace(/(\$\$|(?<!\$)\$)([\s\S]*?)\1/g, (_match, delimiter: string, content: string) => {
-    const normalized = content
-      .replace(/\\begin\{(?:equation|equation\*)\}/g, '')
-      .replace(/\\end\{(?:equation|equation\*)\}/g, '')
-      .replace(/\\begin\{gather\*?\}/g, '\\begin{gathered}')
-      .replace(/\\end\{gather\*?\}/g, '\\end{gathered}');
-    return delimiter === '$$'
-      ? `$$\n${normalized.trim()}\n$$`
-      : `$${normalized}$`;
-  });
-}
-
 function findDelimitedMath(source: string, start: number, delimiter: string) {
   const end = source.indexOf(delimiter, start);
   if (end < 0) return null;
@@ -294,116 +237,6 @@ function renderMathTokens(source: string) {
   }
 
   return { source: output, tokens };
-}
-
-export function normalizeLatexDelimiters(source: string): string {
-  const protectedCode = protectMarkdownCode(source);
-  source = protectedCode.source;
-
-  // Display math: \[...\]  →  $$...$$
-  // Non-greedy, dotAll (s flag), handles multiline equations
-  source = source.replace(/\\\[([\s\S]*?)\\\]/g, (_match, inner) => `$$\n${inner.trim()}\n$$`);
-
-  // Inline math: \(...\)  →  $...$
-  source = source.replace(/\\\(([\s\S]*?)\\\)/g, (_match, inner) => `$${inner}$`);
-
-  return protectedCode.restore(normalizeLatexEnvironments(source));
-}
-
-function collectMarkdownFromNode(node: any, $: ReturnType<typeof load>, state?: { orderedIndex: number }): string {
-  if (!node) return '';
-
-  if (node.type === 'text') {
-    return node.data || '';
-  }
-
-  if (node.type !== 'tag') return '';
-
-  const tagName = String(node.tagName || '').toLowerCase();
-  if (/^(script|style|noscript|iframe|svg|canvas|template|meta|link)$/i.test(tagName)) return '';
-
-  const childNodes = $(node).contents().toArray();
-  const children = childNodes.map((child) => collectMarkdownFromNode(child, $, state)).filter(Boolean);
-  const joinedChildren = children.join('');
-
-  switch (tagName) {
-    case 'br':
-      return '\n';
-    case 'p':
-    case 'div':
-    case 'section':
-    case 'article':
-    case 'header':
-    case 'footer':
-    case 'main':
-      return `${joinedChildren}\n\n`;
-    case 'strong':
-    case 'b':
-      return `**${joinedChildren.trim()}**`;
-    case 'em':
-    case 'i':
-      return `*${joinedChildren.trim()}*`;
-    case 'code':
-      return `\`${joinedChildren.trim()}\``;
-    case 'pre': {
-      const codeText = $(node).find('code').first().text() || $(node).text() || '';
-      const normalized = normalizeMarkdownSource(codeText);
-      return `\n\n\`\`\`\n${normalized}\n\`\`\`\n\n`;
-    }
-    case 'blockquote':
-      return `\n\n${joinedChildren.split('\n').map((line) => (line.trim() ? `> ${line}` : '>')).join('\n')}\n\n`;
-    case 'h1':
-    case 'h2':
-    case 'h3':
-    case 'h4':
-    case 'h5':
-    case 'h6': {
-      const level = Number(tagName.slice(1));
-      return `\n\n${'#'.repeat(Math.min(Math.max(level, 1), 6))} ${joinedChildren.trim()}\n\n`;
-    }
-    case 'li':
-      return `${joinedChildren.trim()}\n`;
-    case 'ul':
-      return `\n${$(node).children('li').toArray().map((li) => `- ${collectMarkdownFromNode(li, $, state).trim()}`).join('\n')}\n\n`;
-    case 'ol': {
-      let index = 1;
-      const items = $(node).children('li').toArray().map((li) => `${index++}. ${collectMarkdownFromNode(li, $, state).trim()}`);
-      return `\n${items.join('\n')}\n\n`;
-    }
-    case 'table': {
-      const rows = $(node).find('tr').toArray();
-      if (rows.length === 0) return `${joinedChildren}\n\n`;
-
-      const lines = rows.map((row) => {
-        const cells = $(row).children('th,td').toArray().map((cell) => collectMarkdownFromNode(cell, $, state).trim().replace(/\n+/g, ' '));
-        return `| ${cells.join(' | ')} |`;
-      });
-
-      if (lines.length > 1) {
-        const separator = `| ${$(rows[0]).children('th,td').toArray().map(() => '---').join(' | ')} |`;
-        lines.splice(1, 0, separator);
-      }
-
-      return `\n\n${lines.join('\n')}\n\n`;
-    }
-    case 'td':
-    case 'th':
-      return joinedChildren.replace(/\s+/g, ' ').trim();
-    default:
-      return joinedChildren;
-  }
-}
-
-function htmlToMarkdownSource(html: string): string {
-  if (!html) return '';
-
-  const $ = load(`<div id="root">${html}</div>`, undefined, false);
-  const root = $('#root');
-  const parts = root.contents().toArray().map((node) => collectMarkdownFromNode(node, $)).join('');
-
-  return normalizeMarkdownSource(parts)
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 export async function markdownToHtml(markdown: string): Promise<string> {
@@ -492,29 +325,47 @@ export function createPdfDeadline(durationMs: number): PdfDeadline {
   };
 }
 
-function assertDeadline(deadline: PdfDeadline) {
+function assertDeadline(deadline: PdfDeadline, signal?: AbortSignal) {
+  if (signal?.aborted) {
+    const error = new Error('PDF generation was cancelled');
+    error.name = 'AbortError';
+    throw error;
+  }
+
   if (deadline.remainingMs() <= 0) {
     throw new Error('PDF generation exceeded the safe execution budget');
   }
 }
 
-async function renderMessageHtml(message: ParsedConversation['messages'][number], deadline: PdfDeadline) {
-  assertDeadline(deadline);
+async function renderMessageHtml(
+  message: CanonicalMessage,
+  deadline: PdfDeadline,
+  signal?: AbortSignal
+) {
+  assertDeadline(deadline, signal);
   const cls = message.role === 'user' ? 'msg user' : 'msg assistant';
-  // Strip images and SVG to avoid large render artifacts in PDF and speed rendering
-  const restoredMathHtml = restoreRenderedMathSource((message.html || '').replace(/<img[\s\S]*?>/gi, ''));
-  const cleanedHtml = sanitizeMessageHtml(restoredMathHtml);
-  const markdownSource = htmlToMarkdownSource(cleanedHtml);
-  const bodyHtml = await markdownToAcademicHtml(markdownSource);
-  assertDeadline(deadline);
+  const renderedBlocks: string[] = [];
+  for (const block of message.blocks) {
+    assertDeadline(deadline, signal);
+    if (block.type === 'markdown') {
+      renderedBlocks.push(await markdownToAcademicHtml(block.markdown));
+    }
+  }
+  const bodyHtml = renderedBlocks.join('\n');
+  assertDeadline(deadline, signal);
   return `<section class="${cls}"><div class="header">${message.role.toUpperCase()}</div><div class="body">${bodyHtml}</div></section>`;
 }
 
 export async function renderMessagesHtml(
-  messages: ParsedConversation['messages'],
+  messages: CanonicalMessage[],
   deadline: PdfDeadline,
   concurrency = MESSAGE_RENDER_CONCURRENCY,
-  renderMessage: (message: ParsedConversation['messages'][number], deadline: PdfDeadline) => Promise<string> = renderMessageHtml
+  renderMessage: (
+    message: CanonicalMessage,
+    deadline: PdfDeadline,
+    signal?: AbortSignal
+  ) => Promise<string> = renderMessageHtml,
+  signal?: AbortSignal
 ) {
   const sections = new Array<string>(messages.length);
   let nextIndex = 0;
@@ -522,10 +373,10 @@ export async function renderMessagesHtml(
 
   async function worker() {
     while (true) {
-      assertDeadline(deadline);
+      assertDeadline(deadline, signal);
       const index = nextIndex++;
       if (index >= messages.length) return;
-      sections[index] = await renderMessage(messages[index], deadline);
+      sections[index] = await renderMessage(messages[index], deadline, signal);
     }
   }
 
@@ -533,10 +384,10 @@ export async function renderMessagesHtml(
   return sections.join('\n');
 }
 
-export async function buildHtml(conv: ParsedConversation, deadline: PdfDeadline) {
+export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, signal?: AbortSignal) {
   // faviconDataUrl no longer embedded in body — it's used in the PDF footerTemplate instead.
-  const messagesHtml = await renderMessagesHtml(conv.messages, deadline);
-  assertDeadline(deadline);
+  const messagesHtml = await renderMessagesHtml(conv.messages, deadline, MESSAGE_RENDER_CONCURRENCY, undefined, signal);
+  assertDeadline(deadline, signal);
 
   // Minimal, performance-optimized HTML for PDF rendering:
   // NOTE: The pdf-footer is intentionally removed from HTML — branding is
@@ -721,9 +572,11 @@ export function prewarmBrowser() {
 }
 
 export async function generatePdf(
-  conv: ParsedConversation,
+  conv: CanonicalDocument,
   timeoutMs = 30000,
-  deadline = createPdfDeadline(timeoutMs)
+  deadline = createPdfDeadline(timeoutMs),
+  signal?: AbortSignal,
+  browserProvider: () => Promise<Pick<Browser, 'newPage'>> = getSharedBrowser
 ): Promise<
   { ok: true; buffer: Buffer; timing: PdfTiming } |
   { ok: false; reason: string; stage: PdfFailureStage; timing: PdfTiming }
@@ -731,37 +584,94 @@ export async function generatePdf(
   const timing = defaultTiming();
   const start = Date.now();
   let page: Page | null = null;
+  let pageClosePromise: Promise<void> | null = null;
+  let cleanupFailureReported = false;
   let stage: PdfFailureStage = 'html_generation';
 
+  const validated = validateCanonicalDocument(conv);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      reason: validated.message,
+      stage,
+      timing
+    };
+  }
+
+  const reportCleanupFailure = (error: unknown) => {
+    if (cleanupFailureReported) return;
+    cleanupFailureReported = true;
+    logSecurityEvent('error', 'PDF_GENERATION_FAILED', {
+      stage: 'page_cleanup',
+      errorType: error instanceof Error ? error.name : typeof error
+    });
+  };
+  const closeOwnedPage = () => {
+    if (pageClosePromise) return pageClosePromise;
+    if (!page) return Promise.resolve();
+
+    const ownedPage = page;
+    page = null;
+    pageClosePromise = Promise.resolve().then(() => ownedPage.close());
+    return pageClosePromise;
+  };
   const runWithDeadline = async <T>(
-    operation: Promise<T>,
+    operation: () => Promise<T>,
     operationStage: PdfFailureStage,
-    cleanupLateResult?: (value: T) => Promise<void>
+    cleanupLateResult?: (value: T) => Promise<void>,
+    cleanupOnAbandon?: () => Promise<void>
   ): Promise<T> => {
     stage = operationStage;
     const remaining = deadline.remainingMs();
-    if (remaining <= 0) throw new Error('PDF generation exceeded the safe execution budget');
+    assertDeadline(deadline, signal);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
+    let abortHandler: (() => void) | undefined;
+    let abandoned = false;
+    const operationPromise = Promise.resolve().then(() => {
+      assertDeadline(deadline, signal);
+      return operation();
+    });
+    const abandon = (error: Error, reject: (error: Error) => void) => {
+      if (abandoned) return;
+      abandoned = true;
+      if (cleanupOnAbandon) {
+        void Promise.resolve().then(cleanupOnAbandon).catch(reportCleanupFailure);
+      }
+      reject(error);
+    };
+
     if (cleanupLateResult) {
-      void operation.then((value) => {
-        if (timedOut) {
-          void cleanupLateResult(value).catch(() => {});
-        }
-      }).catch(() => {});
+      void operationPromise.then(
+        async (value) => {
+          if (abandoned) await cleanupLateResult(value);
+        },
+        () => undefined
+      ).catch(reportCleanupFailure);
     }
     const deadlinePromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        timedOut = true;
-        reject(new Error('PDF generation exceeded the safe execution budget'));
+        abandon(new Error('PDF generation exceeded the safe execution budget'), reject);
       }, remaining);
+    });
+    const abortPromise = new Promise<never>((_, reject) => {
+      if (!signal) return;
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort);
+        const error = new Error('PDF generation was cancelled');
+        error.name = 'AbortError';
+        abandon(error, reject);
+      };
+      abortHandler = onAbort;
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
     });
 
     try {
-      return await Promise.race([operation, deadlinePromise]);
+      return await Promise.race([operationPromise, deadlinePromise, abortPromise]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal && abortHandler) signal.removeEventListener('abort', abortHandler);
     }
   };
 
@@ -770,35 +680,41 @@ export async function generatePdf(
     stage = 'html_generation';
     // Resolve favicon once (cached after first call) so footerTemplate can embed it.
     const faviconDataUrl = getFaviconDataUrl();
-    const html = await buildHtml(conv, deadline);
+    const html = await buildHtml(validated.document, deadline, signal);
     timing.htmlGenerationMs = Date.now() - htmlStart;
 
     const launchStart = Date.now();
-    const browser = await runWithDeadline(getSharedBrowser(), 'chromium_launch');
+    const browser = await runWithDeadline(browserProvider, 'chromium_launch');
     timing.chromiumLaunchMs = Date.now() - launchStart;
 
-    page = await runWithDeadline(browser.newPage(), 'chromium_launch', async (latePage) => {
-      await latePage.close();
-    });
+    page = await runWithDeadline(
+      () => browser.newPage(),
+      'chromium_launch',
+      async (latePage) => {
+        await latePage.close();
+      }
+    );
+    const ownedPage = page;
+    if (!ownedPage) throw new Error('Chromium page was not created');
 
     const renderStart = Date.now();
-    await runWithDeadline(page.setContent(html, {
+    await runWithDeadline(() => ownedPage.setContent(html, {
       waitUntil: 'domcontentloaded',
       timeout: Math.max(1000, deadline.remainingMs())
-    }), 'page_render');
+    }), 'page_render', undefined, closeOwnedPage);
     timing.pageRenderMs = Date.now() - renderStart;
 
-    await runWithDeadline(page.evaluate(async () => {
+    await runWithDeadline(() => ownedPage.evaluate(async () => {
       if (document.fonts) await document.fonts.ready;
       const mathErrors = document.querySelectorAll('.katex-error, mjx-merror');
       if (mathErrors.length > 0) {
         throw new Error(`KaTeX failed to render ${mathErrors.length} expression(s)`);
       }
-    }), 'page_render');
-    await runWithDeadline(page.waitForFunction(
+    }), 'page_render', undefined, closeOwnedPage);
+    await runWithDeadline(() => ownedPage.waitForFunction(
       () => !document.fonts || document.fonts.status === 'loaded',
       { timeout: Math.max(1000, Math.min(deadline.remainingMs(), 15000)) }
-    ), 'page_render');
+    ), 'page_render', undefined, closeOwnedPage);
 
     const pdfStart = Date.now();
 
@@ -845,7 +761,7 @@ export async function generatePdf(
       </div>
     `;
 
-    const pdf = await runWithDeadline(page.pdf({
+    const pdf = await runWithDeadline(() => ownedPage.pdf({
       format: 'A4',
       printBackground: true,
       // top/left/right margins: content breathing room.
@@ -859,23 +775,29 @@ export async function generatePdf(
       // Header is empty — we only need the footer.
       headerTemplate: '<span></span>',
       footerTemplate
-    }), 'pdf_generation');
+    }), 'pdf_generation', undefined, closeOwnedPage);
     timing.pdfGenerateMs = Date.now() - pdfStart;
 
-    await page.close();
-    page = null;
+    await closeOwnedPage();
 
     return { ok: true, buffer: Buffer.from(pdf), timing };
-  } catch (err: any) {
+  } catch (err: unknown) {
     try {
-      if (page) await page.close();
-    } catch (_) {}
+      await closeOwnedPage();
+    } catch (cleanupError) {
+      reportCleanupFailure(cleanupError);
+    }
+
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      return { ok: false, reason: 'PDF generation was cancelled', stage: 'cancelled', timing };
+    }
 
     const elapsed = Date.now() - start;
-    if (elapsed > timeoutMs || String(err?.message ?? err).includes('safe execution budget')) {
+    if (elapsed > timeoutMs || errorMessage.includes('safe execution budget')) {
       return { ok: false, reason: 'PDF generation exceeded the safe execution budget', stage: 'deadline', timing };
     }
 
-    return { ok: false, reason: String(err?.message ?? err), stage, timing };
+    return { ok: false, reason: errorMessage, stage, timing };
   }
 }

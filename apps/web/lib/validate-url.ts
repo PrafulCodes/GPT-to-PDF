@@ -1,8 +1,13 @@
-const ALLOWED_CHAT_HOSTS = ['chat.openai.com', 'chatgpt.com', 'shareg.pt', 'share.openai.com'];
+export const ALLOWED_CHAT_HOSTS = [
+  'chat.openai.com',
+  'chatgpt.com',
+  'share.openai.com',
+  'shareg.pt'
+] as const;
 
 export function isAllowedChatHost(hostname: string) {
   const host = hostname.toLowerCase();
-  return ALLOWED_CHAT_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+  return (ALLOWED_CHAT_HOSTS as readonly string[]).includes(host);
 }
 
 export function parseAndValidateChatUrl(input: unknown): { ok: true; url: URL } | { ok: false; reason: string } {
@@ -25,12 +30,24 @@ export function parseAndValidateChatUrl(input: unknown): { ok: true; url: URL } 
   if (parsed.protocol !== 'https:') {
     return { ok: false, reason: 'URL must use HTTPS' };
   }
+  if (parsed.port && parsed.port !== '443') {
+    return { ok: false, reason: 'URL port is not allowed' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'Embedded credentials are not allowed' };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, reason: 'URL query and fragment parameters are not allowed' };
+  }
 
   if (!isAllowedChatHost(parsed.hostname)) {
     return { ok: false, reason: 'URL is not a supported ChatGPT share link' };
   }
 
-  if (!parsed.pathname || parsed.pathname.length < 2) {
+  const sharePath = parsed.hostname === 'shareg.pt'
+    ? /^\/(?:s\/)?[A-Za-z0-9_-]{8,128}$/
+    : /^\/share\/[A-Za-z0-9_-]{8,128}$/;
+  if (!sharePath.test(parsed.pathname)) {
     return { ok: false, reason: 'URL path looks malformed' };
   }
 

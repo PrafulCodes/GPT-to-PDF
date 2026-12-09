@@ -2,14 +2,14 @@ import { load } from 'cheerio';
 
 export const PARSER_VERSION = '3.0.0';
 
-export type Message = {
+export type ChatGptSourceMessage = {
   role: 'user' | 'assistant' | 'system' | 'unknown';
   html: string;
 };
 
-export type ParsedConversation = {
+export type ChatGptSourceConversation = {
   title: string;
-  messages: Message[];
+  messages: ChatGptSourceMessage[];
   stats?: ConversationStats;
 };
 
@@ -60,7 +60,7 @@ export type ParseChatOptions = {
 export type ParseChatResult =
   | {
       ok: true;
-      conversation: ParsedConversation;
+      conversation: ChatGptSourceConversation;
       classification: 'VALID_CONVERSATION';
       diagnostics: ParserDiagnostics;
       warnings: string[];
@@ -73,7 +73,7 @@ export type ParseChatResult =
       message: string;
     };
 
-export function getConversationStats(messages: Message[]): ConversationStats {
+export function getConversationStats(messages: ChatGptSourceMessage[]): ConversationStats {
   const source = messages.map((message) => message.html).join('\n');
   const count = (pattern: RegExp) => (source.match(pattern) || []).length;
   return {
@@ -178,7 +178,7 @@ function stripJunkFromHtml(html: string): string {
   return root.html()?.trim() || '';
 }
 
-function detectRole(el: any, $: ReturnType<typeof load>): Message['role'] {
+function detectRole(el: any, $: ReturnType<typeof load>): ChatGptSourceMessage['role'] {
   const attrRole = ($(el).attr('data-message-author-role') || $(el).attr('data-testid') || '').toLowerCase();
   if (attrRole.includes('assistant')) return 'assistant';
   if (attrRole.includes('user')) return 'user';
@@ -206,8 +206,8 @@ const CONTENT_SELECTORS = [
   '.message-content'
 ];
 
-function buildMessagesFromCandidates($: ReturnType<typeof load>, candidates: any[]): Message[] {
-  const messages: Message[] = [];
+function buildMessagesFromCandidates($: ReturnType<typeof load>, candidates: any[]): ChatGptSourceMessage[] {
+  const messages: ChatGptSourceMessage[] = [];
 
   for (const el of candidates) {
     const role = detectRole(el, $);
@@ -333,7 +333,7 @@ function findConversationNode(value: any, seen = new Set<any>(), depth = 0): any
   return null;
 }
 
-function structuredMessages(data: any): Message[] {
+function structuredMessages(data: any): ChatGptSourceMessage[] {
   const entries = Array.isArray(data?.linear_conversation)
     ? data.linear_conversation.map((turn: any) => turn?.message || turn)
     : Array.isArray(data?.messages)
@@ -347,7 +347,7 @@ function structuredMessages(data: any): Message[] {
       const text = extractMessageText(message);
       return text ? { role, html: textToSafeHtml(text) } : null;
     })
-    .filter((message: Message | null): message is Message => Boolean(message));
+    .filter((message: ChatGptSourceMessage | null): message is ChatGptSourceMessage => Boolean(message));
 }
 
 function parseFromStructuredHydration(html: string) {
@@ -376,7 +376,7 @@ function parseFromStructuredHydration(html: string) {
   return null;
 }
 
-function parseFromEmbeddedJson(html: string): { title: string; messages: Message[] } | null {
+function parseFromEmbeddedJson(html: string): { title: string; messages: ChatGptSourceMessage[] } | null {
   const trimmed = html.trim();
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
@@ -556,7 +556,7 @@ export function parseChatHtmlDetailed(html: string, options: ParseChatOptions = 
   diagnostics.unsupportedRoleCount = domMessages.filter((message) => message.role === 'unknown').length;
   const domPartialExtraction = domMessages.length < topLevelCandidates.length;
 
-  let conversation: ParsedConversation | null = null;
+  let conversation: ChatGptSourceConversation | null = null;
   if (domMessages.length > 0) {
     conversation = { title: getTitle($), messages: domMessages, stats: getConversationStats(domMessages) };
     diagnostics.successfulStrategy = 'dom';
@@ -606,7 +606,7 @@ export function parseChatHtmlDetailed(html: string, options: ParseChatOptions = 
   };
 }
 
-export function parseChatHtml(html: string): ParsedConversation {
+export function parseChatHtml(html: string): ChatGptSourceConversation {
   const result = parseChatHtmlDetailed(html);
   return result.ok ? result.conversation : {
     title: 'ChatGPT Conversation Export',

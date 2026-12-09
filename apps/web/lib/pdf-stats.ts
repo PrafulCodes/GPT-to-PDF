@@ -67,25 +67,24 @@ function parseCount(value: unknown) {
   return null;
 }
 
-async function readRedisCount(redis: Redis) {
-  return parseCount(await redis.get(PDF_GENERATED_COUNT_KEY));
-}
-
 export type PdfGenerationStats = {
   pdfGeneratedCount: number;
   pdfGeneratedBytes: number;
+};
+
+export type PdfStatsRedisReader = {
+  mget(countKey: string, bytesKey: string): Promise<unknown[]>;
 };
 
 export function bytesToMegabytes(bytes: number) {
   return bytes / (1000 * 1000);
 }
 
-async function readRedisStats(redis: Redis): Promise<PdfGenerationStats> {
-  const count = await readRedisCount(redis);
-  const bytes = parseCount(await redis.get(PDF_GENERATED_BYTES_KEY));
+export async function readRedisStats(redis: PdfStatsRedisReader): Promise<PdfGenerationStats> {
+  const [countValue, bytesValue] = await redis.mget(PDF_GENERATED_COUNT_KEY, PDF_GENERATED_BYTES_KEY);
   return {
-    pdfGeneratedCount: count ?? 0,
-    pdfGeneratedBytes: bytes ?? 0
+    pdfGeneratedCount: parseCount(countValue) ?? 0,
+    pdfGeneratedBytes: parseCount(bytesValue) ?? 0
   };
 }
 

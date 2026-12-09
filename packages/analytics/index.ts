@@ -1,25 +1,11 @@
 import { db, getPrismaErrorCode, isTransientPrismaError } from '@repo/db';
 
-let dailyStatsUpdateInFlight: Promise<void> | null = null;
-
 function logDatabaseFailure(operation: string, error: unknown) {
   console.error('[Analytics Database Failure]', {
     operation,
     code: getPrismaErrorCode(error) || 'UNKNOWN',
     transient: isTransientPrismaError(error)
   });
-}
-
-function scheduleDailyStatisticsUpdate(date: Date) {
-  if (dailyStatsUpdateInFlight) return;
-
-  dailyStatsUpdateInFlight = updateDailyStatistics(date)
-    .catch((error) => {
-      logDatabaseFailure('update_daily_statistics', error);
-    })
-    .finally(() => {
-      dailyStatsUpdateInFlight = null;
-    });
 }
 
 export interface TrackingData {
@@ -41,8 +27,8 @@ export type TimeRange = 'today' | '24h' | '7d' | '28d' | '90d' | '12m' | 'all-ti
 export interface TelemetryPayload {
   schemaVersion?: number;
   eventType: 'pageview' | 'export' | 'feature' | 'health';
-  anonymousVisitorId: string;
-  sessionId: string;
+  anonymousVisitorId?: string;
+  sessionId?: string;
   userAgent?: string;
   
   // Pageview info
@@ -584,15 +570,13 @@ export function bucketExportDuration(durationInSeconds?: number | null): string 
 }
 
 /**
- * Legacy tracker method mapping directly to trackTelemetry for backward compatibility.
+ * Legacy server-side export logging without fabricated visitor/session attribution.
  */
 export async function trackExportEvent(data: TrackingData): Promise<void> {
   try {
     await trackTelemetry({
       schemaVersion: 2,
       eventType: 'export',
-      anonymousVisitorId: 'anon-legacy-visitor',
-      sessionId: 'anon-legacy-session',
       success: data.success,
       failureReason: data.failureReason,
       failureStage: data.failureStage,
@@ -603,7 +587,7 @@ export async function trackExportEvent(data: TrackingData): Promise<void> {
       country: data.country || 'Unknown',
       city: data.city || 'Unknown',
       generationDuration: data.generationDuration
-    });
+    }, { updateIdentity: false });
   } catch (error) {
     logDatabaseFailure('track_export_event', error);
   }
@@ -612,11 +596,16 @@ export async function trackExportEvent(data: TrackingData): Promise<void> {
 /**
  * V4 Ingestion Worker.
  */
-export async function trackTelemetry(payload: TelemetryPayload): Promise<void> {
+export async function trackTelemetry(
+  payload: TelemetryPayload,
+  options: { updateIdentity?: boolean } = {}
+): Promise<void> {
   const now = new Date();
   try {
-    const anonymousVisitorId = payload.anonymousVisitorId || 'anon-visitor';
-    const sessionId = payload.sessionId || 'anon-session';
+    const identityTracking = options.updateIdentity !== false;
+    const anonymousVisitorId = identityTracking ? payload.anonymousVisitorId || 'anon-visitor' : null;
+    const sessionId = identityTracking ? payload.sessionId || 'anon-session' : null;
+    const hasIdentity = anonymousVisitorId !== null && sessionId !== null;
 
     // 1. Resolve normalized referrers and channels
     const rawReferrer = payload.rawReferrer || 'Direct';
@@ -640,13 +629,23 @@ export async function trackTelemetry(payload: TelemetryPayload): Promise<void> {
     const viewportSizeBucket = bucketScreenSize(payload.viewport || '');
 
     // 4. Retrieve Visitor aggregates & progress counters
-    const visitor = await db.visitor.findUnique({ where: { anonymousVisitorId } });
-    const lifetimeExportNumber = (visitor?.totalExports || 0) + (payload.eventType === 'export' ? 1 : 0);
-    const returningSession = visitor ? (visitor.totalSessions > 1) : false;
+    const visitor = hasIdentity
+      ? await db.visitor.findUnique({ where: { anonymousVisitorId } })
+      : null;
+    const lifetimeExportNumber = hasIdentity
+      ? (visitor?.totalExports || 0) + (payload.eventType === 'export' ? 1 : 0)
+      : null;
+    const returningSession = hasIdentity
+      ? visitor ? visitor.totalSessions > 1 : false
+      : null;
 
     // 5. Query active Session
-    const session = await db.session.findUnique({ where: { sessionId } });
-    const exportNumberInSession = (session?.exports || 0) + (payload.eventType === 'export' ? 1 : 0);
+    const session = hasIdentity
+      ? await db.session.findUnique({ where: { sessionId } })
+      : null;
+    const exportNumberInSession = hasIdentity
+      ? (session?.exports || 0) + (payload.eventType === 'export' ? 1 : 0)
+      : null;
 
     // 6. Resolve V4 Export specific bucket metrics
     const exportSource = payload.exportSource || 'ChatGPT';
@@ -657,87 +656,89 @@ export async function trackTelemetry(payload: TelemetryPayload): Promise<void> {
     const exportEngineVersion = 'v2.0.4';
 
     // 7. Upsert Visitor
-    await db.visitor.upsert({
-      where: { anonymousVisitorId },
-      create: {
-        anonymousVisitorId,
-        firstVisit: now,
-        lastVisit: now,
-        firstLandingPath: landingPath,
-        firstLandingQuery: landingQuery,
-        latestLandingPath: landingPath,
-        latestLandingQuery: landingQuery,
-        firstRawReferrer: rawReferrer,
-        firstNormalizedReferrer: normalizedReferrer,
-        latestRawReferrer: rawReferrer,
-        latestNormalizedReferrer: normalizedReferrer,
-        acquisitionSource: acq.source,
-        preferredBrowser: browser,
-        preferredDevice: deviceType,
-        preferredCountry: payload.country || 'Unknown',
-        totalSessions: 1,
-        totalExports: payload.eventType === 'export' ? 1 : 0,
-        avgSessionDuration: 0.0,
-        returningVisitor: false
-      },
-      update: {
-        lastVisit: now,
-        latestLandingPath: landingPath,
-        latestLandingQuery: landingQuery,
-        latestRawReferrer: rawReferrer,
-        latestNormalizedReferrer: normalizedReferrer,
-        preferredBrowser: browser || undefined,
-        preferredDevice: deviceType || undefined,
-        preferredCountry: payload.country || undefined,
-        returningVisitor: true,
-        totalExports: payload.eventType === 'export' ? { increment: 1 } : undefined
-      }
-    });
-
-    // 8. Session handling
-    if (!session) {
-      await db.session.create({
-        data: {
-          sessionId,
-          anonymousVisitorId,
-          started: now,
-          ended: now,
-          duration: 0.0,
-          landingPath,
-          landingQuery,
-          exitPage: payload.currentPage || '/',
-          pagesViewed: 1,
-          exports: payload.eventType === 'export' ? 1 : 0,
-          bounce: true,
-          rawReferrer,
-          normalizedReferrer,
-          trafficChannel: acq.channel,
-          trafficSource: acq.source,
-          trafficMedium: acq.medium,
-          utmSource: payload.utmSource || null,
-          utmMedium: payload.utmMedium || null,
-          utmCampaign: payload.utmCampaign || null,
-          utmContent: payload.utmContent || null,
-          utmTerm: payload.utmTerm || null
-        }
-      });
-      await db.visitor.update({
+    if (hasIdentity) {
+      await db.visitor.upsert({
         where: { anonymousVisitorId },
-        data: { totalSessions: { increment: 1 } }
-      });
-    } else {
-      const duration = (now.getTime() - new Date(session.started).getTime()) / 1000;
-      await db.session.update({
-        where: { sessionId },
-        data: {
-          ended: now,
-          duration,
-          exitPage: payload.currentPage || session.exitPage,
-          pagesViewed: { increment: 1 },
-          exports: payload.eventType === 'export' ? { increment: 1 } : undefined,
-          bounce: false
+        create: {
+          anonymousVisitorId,
+          firstVisit: now,
+          lastVisit: now,
+          firstLandingPath: landingPath,
+          firstLandingQuery: landingQuery,
+          latestLandingPath: landingPath,
+          latestLandingQuery: landingQuery,
+          firstRawReferrer: rawReferrer,
+          firstNormalizedReferrer: normalizedReferrer,
+          latestRawReferrer: rawReferrer,
+          latestNormalizedReferrer: normalizedReferrer,
+          acquisitionSource: acq.source,
+          preferredBrowser: browser,
+          preferredDevice: deviceType,
+          preferredCountry: payload.country || 'Unknown',
+          totalSessions: 1,
+          totalExports: payload.eventType === 'export' ? 1 : 0,
+          avgSessionDuration: 0.0,
+          returningVisitor: false
+        },
+        update: {
+          lastVisit: now,
+          latestLandingPath: landingPath,
+          latestLandingQuery: landingQuery,
+          latestRawReferrer: rawReferrer,
+          latestNormalizedReferrer: normalizedReferrer,
+          preferredBrowser: browser || undefined,
+          preferredDevice: deviceType || undefined,
+          preferredCountry: payload.country || undefined,
+          returningVisitor: true,
+          totalExports: payload.eventType === 'export' ? { increment: 1 } : undefined
         }
       });
+
+      // 8. Session handling
+      if (!session) {
+        await db.session.create({
+          data: {
+            sessionId,
+            anonymousVisitorId,
+            started: now,
+            ended: now,
+            duration: 0.0,
+            landingPath,
+            landingQuery,
+            exitPage: payload.currentPage || '/',
+            pagesViewed: 1,
+            exports: payload.eventType === 'export' ? 1 : 0,
+            bounce: true,
+            rawReferrer,
+            normalizedReferrer,
+            trafficChannel: acq.channel,
+            trafficSource: acq.source,
+            trafficMedium: acq.medium,
+            utmSource: payload.utmSource || null,
+            utmMedium: payload.utmMedium || null,
+            utmCampaign: payload.utmCampaign || null,
+            utmContent: payload.utmContent || null,
+            utmTerm: payload.utmTerm || null
+          }
+        });
+        await db.visitor.update({
+          where: { anonymousVisitorId },
+          data: { totalSessions: { increment: 1 } }
+        });
+      } else {
+        const duration = (now.getTime() - new Date(session.started).getTime()) / 1000;
+        await db.session.update({
+          where: { sessionId },
+          data: {
+            ended: now,
+            duration,
+            exitPage: payload.currentPage || session.exitPage,
+            pagesViewed: { increment: 1 },
+            exports: payload.eventType === 'export' ? { increment: 1 } : undefined,
+            bounce: false
+          }
+        });
+      }
     }
 
     // 9. Save V4 Ingested Events
@@ -776,7 +777,7 @@ export async function trackTelemetry(payload: TelemetryPayload): Promise<void> {
           anonymousVisitorId,
           sessionId,
           visitNumber: payload.visitNumber || null,
-          returningVisitor: session ? true : false,
+          returningVisitor: hasIdentity ? session ? true : false : null,
           landingPath,
           landingQuery,
           currentPage: payload.currentPage || null,
@@ -825,7 +826,6 @@ export async function trackTelemetry(payload: TelemetryPayload): Promise<void> {
         }
       });
 
-      scheduleDailyStatisticsUpdate(now);
     } else if (payload.eventType === 'feature') {
       await db.featureUsage.create({
         data: {
@@ -854,88 +854,6 @@ export async function trackTelemetry(payload: TelemetryPayload): Promise<void> {
     }
   } catch (error) {
     logDatabaseFailure('track_telemetry', error);
-  }
-}
-
-/**
- * Worker to refresh DailyStatistic records.
- */
-export async function updateDailyStatistics(date: Date): Promise<void> {
-  const startOfDay = new Date(date);
-  startOfDay.setUTCHours(0, 0, 0, 0);
-  const endOfDay = new Date(date);
-  endOfDay.setUTCHours(23, 59, 59, 999);
-
-  try {
-    const stats: any[] = await db.$queryRaw`
-      WITH successful_events AS (
-        SELECT "generationDuration", "queueTime", "parseTime", "renderTime"
-        FROM "ExportEvent"
-        WHERE success = true AND timestamp >= ${startOfDay} AND timestamp <= ${endOfDay}
-      ),
-      all_events AS (
-        SELECT success, browser, "landingPath", "normalizedReferrer", "anonymousVisitorId", "sessionId"
-        FROM "ExportEvent"
-        WHERE timestamp >= ${startOfDay} AND timestamp <= ${endOfDay}
-      )
-      SELECT
-        (SELECT COUNT(*) FROM all_events)::bigint AS total_exports,
-        (SELECT COUNT(*) FROM all_events WHERE success = true)::bigint AS successes,
-        (SELECT COUNT(*) FROM all_events WHERE success = false)::bigint AS failures,
-        (SELECT COUNT(DISTINCT "anonymousVisitorId") FROM all_events WHERE "anonymousVisitorId" IS NOT NULL)::bigint AS visitors,
-        (SELECT COUNT(DISTINCT "sessionId") FROM all_events WHERE "sessionId" IS NOT NULL)::bigint AS sessions,
-        (SELECT AVG("generationDuration") FROM successful_events)::float AS avg_duration,
-        (SELECT AVG("queueTime") FROM successful_events)::float AS avg_queue,
-        (SELECT AVG("parseTime") FROM successful_events)::float AS avg_parse,
-        (SELECT AVG("renderTime") FROM successful_events)::float AS avg_render,
-        (SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY "generationDuration") FROM successful_events)::float AS median,
-        (SELECT PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY "generationDuration") FROM successful_events)::float AS p95,
-        (SELECT PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY "generationDuration") FROM successful_events)::float AS p99;
-    `;
-
-    const row = stats[0] || {};
-    const totalExports = Number(row.total_exports || 0);
-
-    if (totalExports > 0) {
-      await db.dailyStatistic.upsert({
-        where: { date: startOfDay },
-        create: {
-          date: startOfDay,
-          totalExports,
-          successes: Number(row.successes || 0),
-          failures: Number(row.failures || 0),
-          avgGenerationTime: row.avg_duration || 0.0,
-          visitors: Number(row.visitors || 0),
-          sessions: Number(row.sessions || 0),
-          conversionRate: Number(row.sessions) > 0 ? (Number(row.successes) / Number(row.sessions)) * 100 : 0.0,
-          avgDuration: row.avg_duration || 0.0,
-          median: row.median || 0.0,
-          p95: row.p95 || 0.0,
-          p99: row.p99 || 0.0,
-          avgQueueTime: row.avg_queue || 0.0,
-          avgParseTime: row.avg_parse || 0.0,
-          avgRenderTime: row.avg_render || 0.0
-        },
-        update: {
-          totalExports,
-          successes: Number(row.successes || 0),
-          failures: Number(row.failures || 0),
-          avgGenerationTime: row.avg_duration || 0.0,
-          visitors: Number(row.visitors || 0),
-          sessions: Number(row.sessions || 0),
-          conversionRate: Number(row.sessions) > 0 ? (Number(row.successes) / Number(row.sessions)) * 100 : 0.0,
-          avgDuration: row.avg_duration || 0.0,
-          median: row.median || 0.0,
-          p95: row.p95 || 0.0,
-          p99: row.p99 || 0.0,
-          avgQueueTime: row.avg_queue || 0.0,
-          avgParseTime: row.avg_parse || 0.0,
-          avgRenderTime: row.avg_render || 0.0
-        }
-      });
-    }
-  } catch (error) {
-    console.error('[Analytics Engine] updateDailyStatistics aggregation crashed:', error);
   }
 }
 

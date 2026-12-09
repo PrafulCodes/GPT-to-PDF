@@ -7,6 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "benchmark:baseline": "python3 scripts/benchmark-baseline.py",
+    "benchmark:retrieval": "tsx scripts/benchmark-retrieval.ts",
+    "benchmark:client": "tsx scripts/benchmark-client-processing.ts",
+    "test:browser-worker": "tsx scripts/browser-phase4-test.ts",
     "test": "tsx --test lib/*.test.ts"
   },
   "dependencies": {

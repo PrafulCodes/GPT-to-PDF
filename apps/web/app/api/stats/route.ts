@@ -6,7 +6,8 @@ import { withTimeout } from '../../../lib/with-timeout';
 
 export const runtime = 'nodejs';
 
-const STATS_CACHE_CONTROL = 'no-store';
+const STATS_CACHE_CONTROL = 'private, max-age=15';
+const STATS_NO_STORE = 'no-store';
 const STATS_TIMEOUT_MS = 3000;
 
 export async function GET(req: Request) {
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
           'Retry-After': String(rateLimit.retryAfterSeconds),
           'X-RateLimit-Limit': String(rateLimit.limit),
           'X-RateLimit-Remaining': String(rateLimit.remaining),
-          'Cache-Control': STATS_CACHE_CONTROL
+          'Cache-Control': STATS_NO_STORE
         }
       }
     );
@@ -40,7 +41,7 @@ export async function GET(req: Request) {
     if (!stats) {
       return NextResponse.json(
         { error: 'Statistics temporarily unavailable' },
-        { status: 503, headers: { 'Cache-Control': STATS_CACHE_CONTROL, 'Retry-After': '30' } }
+        { status: 503, headers: { 'Cache-Control': STATS_NO_STORE, 'Retry-After': '30' } }
       );
     }
 
@@ -52,7 +53,7 @@ export async function GET(req: Request) {
   } catch {
     return NextResponse.json(
       { error: 'Statistics temporarily unavailable' },
-      { status: 503, headers: { 'Cache-Control': STATS_CACHE_CONTROL, 'Retry-After': '30' } }
+      { status: 503, headers: { 'Cache-Control': STATS_NO_STORE, 'Retry-After': '30' } }
     );
   }
 }

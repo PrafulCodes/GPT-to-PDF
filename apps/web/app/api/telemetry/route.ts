@@ -7,7 +7,6 @@ export const runtime = 'nodejs';
 
 const MAX_TELEMETRY_BODY_BYTES = 256 * 1024;
 const MAX_TELEMETRY_BATCH_SIZE = 50;
-const TELEMETRY_TIMEOUT_MS = 5000;
 const TELEMETRY_CONCURRENCY = 2;
 
 async function processWithConcurrency<T>(
@@ -34,7 +33,11 @@ async function processWithConcurrency<T>(
  */
 export async function POST(req: NextRequest) {
   try {
-    const bodyResult = await readJsonBodyWithLimit(req, MAX_TELEMETRY_BODY_BYTES);
+    const bodyResult = await readJsonBodyWithLimit(req, MAX_TELEMETRY_BODY_BYTES, req.signal);
+    if (bodyResult.cancelled || req.signal.aborted) {
+      return new Response(null, { status: 499 });
+    }
+
     if (!bodyResult.ok) {
       return NextResponse.json(
         { error: bodyResult.tooLarge ? 'Telemetry payload too large' : 'Invalid telemetry payload' },
@@ -65,17 +68,16 @@ export async function POST(req: NextRequest) {
       userAgent: userAgent || payload.userAgent
     }));
 
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+
     scheduleAfterResponse(async () => {
       await processWithConcurrency(enrichedPayloads, TELEMETRY_CONCURRENCY, async (payload) => {
-        await Promise.race([
-          trackTelemetry(payload),
-          new Promise<void>((resolve) => setTimeout(resolve, TELEMETRY_TIMEOUT_MS))
-        ]);
+        await trackTelemetry(payload);
       });
     }, 'telemetry_batch');
 
     return NextResponse.json({ ok: true, processed: payloads.length });
-  } catch (error) {
+  } catch {
     return NextResponse.json({ error: 'Failed to process telemetry batch payload' }, { status: 400 });
   }
 }

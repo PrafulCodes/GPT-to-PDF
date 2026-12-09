@@ -1,5 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import net from 'node:net';
+import dns from 'node:dns/promises';
 
 import { isAllowedChatHost, parseAndValidateChatUrl } from './validate-url';
 import { logSecurityEvent } from './security';
@@ -10,6 +12,55 @@ export const MAX_RETRY_DELAY_MS = 3000;
 const RETRY_BASE_DELAY_MS = 200;
 export const MAX_HTML_BYTES = 8 * 1024 * 1024;
 export const CHAT_PAGE_TOO_LARGE_REASON = 'Fetched page is too large to export. Try a shorter conversation.';
+
+export function isPrivateOrReservedAddress(address: string): boolean {
+  const family = net.isIP(address);
+  if (family === 4) {
+    const [a, b, c] = address.split('.').map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 192 && b === 0) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a >= 224
+    );
+  }
+  if (family === 6) {
+    const normalized = address.toLowerCase();
+    return (
+      normalized === '::' ||
+      normalized === '::1' ||
+      normalized.startsWith('fc') ||
+      normalized.startsWith('fd') ||
+      normalized.startsWith('fe8') ||
+      normalized.startsWith('fe9') ||
+      normalized.startsWith('fea') ||
+      normalized.startsWith('feb') ||
+      normalized.startsWith('ff')
+    );
+  }
+  return true;
+}
+
+export async function validateResolvedDestination(url: URL): Promise<boolean> {
+  if (!isAllowedChatHost(url.hostname) || url.protocol !== 'https:' || (url.port && url.port !== '443')) {
+    return false;
+  }
+  try {
+    if (net.isIP(url.hostname)) return !isPrivateOrReservedAddress(url.hostname);
+    const addresses = await dns.lookup(url.hostname, { all: true, verbatim: true });
+    return addresses.length > 0 && addresses.every(({ address }) => !isPrivateOrReservedAddress(address));
+  } catch {
+    return false;
+  }
+}
 
 export const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
@@ -26,7 +77,7 @@ export const BROWSER_NAVIGATION_HEADERS: Record<string, string> = {
 };
 
 export function extractShareId(url: URL): string | null {
-  const match = url.pathname.match(/\/share\/([a-zA-Z0-9_-]+)/);
+  const match = url.pathname.match(/^\/share\/([a-zA-Z0-9_-]{8,128})$/);
   return match ? match[1] : null;
 }
 
@@ -146,8 +197,47 @@ function retryDelay(attempt: number, retryAfter: number | null, random: () => nu
   return Math.min(MAX_RETRY_DELAY_MS, Math.floor(exponential * (0.75 + random() * 0.5)));
 }
 
-function defaultSleep(delayMs: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+function defaultSleep(delayMs: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    signal?.addEventListener('abort', finish, { once: true });
+    if (signal?.aborted) finish();
+  });
+}
+
+function sleepWithSignal(
+  delayMs: number,
+  sleep: (delayMs: number) => Promise<void>,
+  signal?: AbortSignal
+) {
+  if (!signal) return sleep(delayMs);
+  if (signal.aborted) return Promise.resolve();
+
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      cleanup();
+      resolve();
+    };
+
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleep(delayMs).then(
+      () => {
+        cleanup();
+        resolve();
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      }
+    );
+    if (signal.aborted) onAbort();
+  });
 }
 
 function failure(
@@ -191,6 +281,15 @@ export async function readHtmlWithCap(response: Response, signal: AbortSignal) {
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  const cancelOnAbort = () => {
+    void reader.cancel('aborted').catch((error) => {
+      logSecurityEvent('warn', 'BACKGROUND_OPERATION_FAILED', {
+        operation: 'upstream_body_cancellation',
+        errorType: error instanceof Error ? error.name : typeof error
+      });
+    });
+  };
+  signal.addEventListener('abort', cancelOnAbort, { once: true });
 
   try {
     while (true) {
@@ -200,6 +299,10 @@ export async function readHtmlWithCap(response: Response, signal: AbortSignal) {
       }
 
       const { value, done } = await reader.read();
+      if (signal.aborted) {
+        await reader.cancel('aborted').catch(() => {});
+        return { ok: false as const, status: 0, reason: 'Fetch timed out' };
+      }
       if (done) break;
 
       const chunk = value || new Uint8Array(0);
@@ -220,6 +323,7 @@ export async function readHtmlWithCap(response: Response, signal: AbortSignal) {
       chunks.push(chunk);
     }
   } finally {
+    signal.removeEventListener('abort', cancelOnAbort);
     reader.releaseLock();
   }
 
@@ -229,6 +333,10 @@ export async function readHtmlWithCap(response: Response, signal: AbortSignal) {
   for (const chunk of chunks) {
     body.set(chunk, offset);
     offset += chunk.byteLength;
+  }
+
+  if (signal.aborted) {
+    return { ok: false as const, status: 0, reason: 'Fetch timed out' };
   }
 
   return { ok: true as const, html: new TextDecoder().decode(body) };
@@ -248,7 +356,7 @@ export async function fetchChatPage(
     return failure('INVALID_URL', 400, startValidation.reason, 0, startedAt);
   }
 
-  const sleep = options.sleep || defaultSleep;
+  const sleep = options.sleep || ((delayMs) => defaultSleep(delayMs, options.signal));
   const random = options.random || Math.random;
 
   for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt += 1) {
@@ -287,6 +395,9 @@ export async function fetchChatPage(
           headers: BROWSER_NAVIGATION_HEADERS,
           signal: controller.signal
         });
+        if (options.signal?.aborted) {
+          return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt);
+        }
 
         if (isRedirect(res.status)) {
           const location = res.headers.get('location');
@@ -308,6 +419,15 @@ export async function fetchChatPage(
               toHost: nextUrl.hostname
             });
             return failure('REDIRECT_ERROR', 400, 'Redirect target is not allowed', attempt, startedAt);
+          }
+          if (!(await validateResolvedDestination(nextUrl))) {
+            await res.body?.cancel('redirect destination not allowed').catch(() => {});
+            logSecurityEvent('warn', 'REDIRECT_DOMAIN_BLOCKED', {
+              fromHost: currentUrl.hostname,
+              toHost: nextUrl.hostname,
+              reason: 'private_or_reserved_destination'
+            });
+            return failure('REDIRECT_ERROR', 400, 'Redirect destination is not allowed', attempt, startedAt);
           }
 
           currentUrl = nextUrl;
@@ -383,6 +503,10 @@ export async function fetchChatPage(
           }
         }
 
+        if (options.signal?.aborted) {
+          return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt);
+        }
+
         await captureDebugChatPage(body.html, res, normalizedCurrent);
 
         return {
@@ -426,7 +550,10 @@ export async function fetchChatPage(
       return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out before retry', attempt, startedAt, true);
     }
 
-    await sleep(delayMs);
+    await sleepWithSignal(delayMs, sleep, options.signal);
+    if (options.signal?.aborted) {
+      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt);
+    }
   }
 
   return failure('UPSTREAM_UNAVAILABLE', 503, 'Upstream request failed after retries', MAX_FETCH_ATTEMPTS, startedAt, true);
