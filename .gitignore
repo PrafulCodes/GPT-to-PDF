@@ -15,3 +15,6 @@ temp_err.html
 perf-*.pdf
 conversation.pdf
 web-start.log
+
+# Turborepo cache
+.turbo/
