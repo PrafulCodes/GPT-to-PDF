@@ -23,7 +23,7 @@ test('fallback rate-limit storage stays bounded and fails closed at capacity', (
 
 test('retrieval concurrency is bounded independently and double release is safe', async () => {
   const slots = await Promise.all(
-    Array.from({ length: 10 }, () => acquireConversationRetrievalSlot())
+    Array.from({ length: 4 }, () => acquireConversationRetrievalSlot())
   );
   assert.equal(slots.every((slot) => slot.acquired), true);
 

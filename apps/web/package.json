@@ -17,8 +17,6 @@
     "@repo/analytics": "*",
     "@repo/db": "*",
     "@sparticuz/chromium-min": "^133.0.0",
-    "@upstash/ratelimit": "^2.0.8",
-    "@upstash/redis": "^1.38.0",
     "autoprefixer": "^10.4.0",
     "cheerio": "^1.0.0-rc.12",
     "katex": "^0.16.47",

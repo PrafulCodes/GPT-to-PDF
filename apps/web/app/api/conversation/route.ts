@@ -72,6 +72,15 @@ export async function POST(req: NextRequest) {
 
   const rateLimit = await enforceGenerateRateLimits(ip, fingerprint);
   if (!rateLimit.success) {
+    if (rateLimit.unavailable) {
+      return errorResponse(
+        503,
+        'RATE_LIMIT_UNAVAILABLE',
+        'Retrieval temporarily unavailable.',
+        { 'Retry-After': '30' }
+      );
+    }
+
     logSecurityEvent('warn', 'RATE_LIMIT_EXCEEDED', {
       route: '/api/conversation',
       ip

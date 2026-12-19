@@ -362,3 +362,22 @@ model PdfCounterCheckpoint {
   newExports BigInt
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
 }
+
+
+model RateLimitState {
+  scope     String
+  key       String
+  events    BigInt[]
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@id([scope, key])
+  @@index([expiresAt], map: "RateLimitState_expiry_idx")
+}
+
+model RateLimitBudget {
+  scope    String
+  day      DateTime @db.Date
+  accepted Int      @default(0)
+
+  @@id([scope, day])
+}

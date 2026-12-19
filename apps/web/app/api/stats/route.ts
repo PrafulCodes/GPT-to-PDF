@@ -15,6 +15,19 @@ export async function GET(req: Request) {
   const rateLimit = await enforceStatsRateLimit(ip);
 
   if (!rateLimit.success) {
+    if (rateLimit.unavailable) {
+      return NextResponse.json(
+        { error: 'Statistics temporarily unavailable' },
+        {
+          status: 503,
+          headers: {
+            'Retry-After': '30',
+            'Cache-Control': 'no-store'
+          }
+        }
+      );
+    }
+
     logSecurityEvent('warn', 'RATE_LIMIT_EXCEEDED', {
       route: '/api/stats',
       ip,

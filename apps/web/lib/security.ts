@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { NextRequest } from 'next/server';
 import { createHash } from 'node:crypto';
 
@@ -19,7 +20,6 @@ export type SecurityEventCode =
   | 'REDIRECT_LIMIT_EXCEEDED'
   | 'FETCH_BODY_LIMIT_EXCEEDED'
   | 'MALFORMED_REQUEST_BODY'
-  | 'REDIS_UNAVAILABLE'
   | 'PDF_PIPELINE_STAGE';
 
 type SecurityMeta = Record<string, unknown>;
@@ -69,16 +69,20 @@ export function logSecurityEvent(level: 'info' | 'warn' | 'error', code: Securit
 type RequestLike = Pick<Request, 'headers'> | Pick<NextRequest, 'headers'>;
 
 export function getClientIp(req: RequestLike) {
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) return first;
+  if (process.env.TRUST_AZURE_INGRESS === '1') {
+    const addresses = (req.headers.get('x-forwarded-for') || '')
+      .split(',')
+      .map(value => value.trim());
+
+    const trusted = addresses[addresses.length - 1];
+
+    return trusted && isIP(trusted) ? trusted : 'unknown';
   }
 
-  const realIp = req.headers.get('x-real-ip');
-  if (realIp) return realIp.trim();
-
-  return 'unknown';
+  // Local development does not trust arbitrary forwarded headers.
+  return process.env.NODE_ENV === 'production'
+    ? 'unknown'
+    : '127.0.0.1';
 }
 
 export function getUserAgent(req: RequestLike) {

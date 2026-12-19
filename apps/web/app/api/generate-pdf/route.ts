@@ -102,6 +102,16 @@ export async function POST(req: NextRequest) {
   if (req.signal.aborted) return cancelledResponse();
 
   if (!rateLimit.success) {
+    if (rateLimit.unavailable) {
+      return errorResponse(503, {
+        error: true,
+        code: 'RATE_LIMIT_UNAVAILABLE',
+        message: 'Service temporarily unavailable. Please try again.'
+      }, {
+        'Retry-After': '30'
+      });
+    }
+
     logSecurityEvent('warn', 'RATE_LIMIT_EXCEEDED', {
       route: '/api/generate-pdf',
       ip,

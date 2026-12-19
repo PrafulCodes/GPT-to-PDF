@@ -92,10 +92,10 @@ export default function PrivacyPolicyPage() {
                 <div>
                   <h2 className="text-2xl font-bold text-slate-900 mb-4">3. Infrastructure and Third-Party Services</h2>
                   <p>
-                    GPTtoPDF is built on modern web infrastructure, utilizing platforms such as Vercel for hosting and Upstash Redis for essential technical functions like rate limiting.
+                    GPTtoPDF is designed to run on managed cloud infrastructure with PostgreSQL-backed security controls and operational statistics.
                   </p>
                   <p className="mt-4">
-                    Vercel provides hosting and may process standard request logs. Upstash Redis is used for production rate limiting when configured. The application uses a database for operational analytics and export statistics. These providers may process standard technical metadata, such as IP addresses, request timestamps, user-agent information, and service performance data, to operate and secure the service. Their own privacy policies and retention practices also apply.
+                    Our cloud hosting provider may process standard request logs. PostgreSQL is used for production rate limiting and persistent statistics. The application uses a database for operational analytics and export statistics. These providers may process standard technical metadata, such as IP addresses, request timestamps, user-agent information, and service performance data, to operate and secure the service. Their own privacy policies and retention practices also apply.
                   </p>
                 </div>
 

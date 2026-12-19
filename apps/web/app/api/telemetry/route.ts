@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { trackTelemetry } from '@repo/analytics';
-import { readJsonBodyWithLimit } from '../../../lib/security';
+import {
+  readJsonBodyWithLimit,
+  getClientIp
+} from '../../../lib/security';
+
+import {
+  enforceTelemetryRateLimit,
+  acquireTelemetrySlot
+} from '../../../lib/abuse-protection';
 import { scheduleAfterResponse } from '../../../lib/after-request';
 
 export const runtime = 'nodejs';
@@ -33,6 +41,22 @@ async function processWithConcurrency<T>(
  */
 export async function POST(req: NextRequest) {
   try {
+    const rateLimit = await enforceTelemetryRateLimit(
+      getClientIp(req)
+    );
+
+    if (!rateLimit.success) {
+      return NextResponse.json(
+        { error: 'Telemetry temporarily restricted' },
+        {
+          status: rateLimit.unavailable ? 503 : 429,
+          headers: {
+            'Retry-After': String(rateLimit.retryAfterSeconds)
+          }
+        }
+      );
+    }
+
     const bodyResult = await readJsonBodyWithLimit(req, MAX_TELEMETRY_BODY_BYTES, req.signal);
     if (bodyResult.cancelled || req.signal.aborted) {
       return new Response(null, { status: 499 });
@@ -70,11 +94,36 @@ export async function POST(req: NextRequest) {
 
     if (req.signal.aborted) return new Response(null, { status: 499 });
 
-    scheduleAfterResponse(async () => {
-      await processWithConcurrency(enrichedPayloads, TELEMETRY_CONCURRENCY, async (payload) => {
-        await trackTelemetry(payload);
-      });
-    }, 'telemetry_batch');
+    const slot = await acquireTelemetrySlot();
+
+    if (!slot.acquired) {
+      return NextResponse.json(
+        { error: 'Telemetry service busy' },
+        {
+          status: 503,
+          headers: { 'Retry-After': '10' }
+        }
+      );
+    }
+
+    try {
+      scheduleAfterResponse(async () => {
+        try {
+          await processWithConcurrency(
+            enrichedPayloads,
+            TELEMETRY_CONCURRENCY,
+            async (payload) => {
+              await trackTelemetry(payload);
+            }
+          );
+        } finally {
+          await slot.release();
+        }
+      }, 'telemetry_batch');
+    } catch (error) {
+      await slot.release();
+      throw error;
+    }
 
     return NextResponse.json({ ok: true, processed: payloads.length });
   } catch {
