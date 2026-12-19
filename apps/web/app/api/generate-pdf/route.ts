@@ -272,6 +272,21 @@ export async function POST(req: NextRequest) {
         timing: pdfResult.timing,
         ip
       });
+      if (pdfResult.stage === 'resource_limit') {
+        recordExportEvent(
+          false,
+          pdfResult.reason,
+          'resource_limit',
+          413
+        );
+
+        return errorResponse(413, {
+          error: true,
+          code: 'RESOURCE_LIMIT',
+          message: 'This conversation is too large to export safely. Try a shorter conversation.'
+        });
+      }
+
       const timedOut = pdfResult.stage === 'deadline';
       recordExportEvent(false, pdfResult.reason || 'PDF Generation Failed', pdfResult.stage, timedOut ? 504 : 500);
       return errorResponse(timedOut ? 504 : 500, {

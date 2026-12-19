@@ -398,3 +398,94 @@ test('renderer blocks external images and unsafe links', async () => {
   assert.doesNotMatch(html, /src="https?:/);
   assert.doesNotMatch(html, /href="javascript:/i);
 });
+
+
+test('does not load KaTeX fonts for plain documents', async () => {
+  const html = await buildHtml(
+    canonicalDocument('Plain document', [{
+      role: 'assistant',
+      markdown: 'A simple text-only conversation.'
+    }]),
+    createPdfDeadline(10000)
+  );
+
+  assert.doesNotMatch(html, /@font-face/);
+});
+
+test('embeds compact WOFF2 math fonts when required', async () => {
+  const html = await buildHtml(
+    canonicalDocument('Math document', [{
+      role: 'assistant',
+      markdown: '$$\\frac{a}{b}$$'
+    }]),
+    createPdfDeadline(10000)
+  );
+
+  assert.match(html, /@font-face/);
+  assert.match(html, /data:font\/woff2/);
+  assert.doesNotMatch(html, /data:font\/ttf;/);
+  assert.doesNotMatch(html, /data:font\/woff;/);
+});
+
+
+test('rejects oversized documents before launching Chromium', async () => {
+  let launched = false;
+
+  const document = canonicalDocument(
+    'Oversized fixture',
+    Array.from({ length: 6 }, () => ({
+      role: 'assistant',
+      markdown: 'x'.repeat(100000)
+    }))
+  );
+
+  const result = await generatePdf(
+    document,
+    10000,
+    createPdfDeadline(10000),
+    undefined,
+    async () => {
+      launched = true;
+      throw new Error('Browser must not launch');
+    }
+  );
+
+  assert.equal(result.ok, false);
+
+  if (!result.ok) {
+    assert.equal(result.stage, 'resource_limit');
+  }
+
+  assert.equal(launched, false);
+});
+
+test('rejects oversized individual markdown blocks', async () => {
+  await assert.rejects(
+    () => buildHtml(
+      canonicalDocument('Large block', [{
+        role: 'assistant',
+        markdown: 'x'.repeat(128001)
+      }]),
+      createPdfDeadline(10000)
+    ),
+    /Markdown block too large/
+  );
+});
+
+test('rejects oversized mathematical expressions', async () => {
+  await assert.rejects(
+    () => markdownToHtml(
+      '$$' + 'x'.repeat(8193) + '$$'
+    ),
+    /Mathematical complexity exceeds budget/
+  );
+});
+
+test('rejects excessive mathematical expressions per block', async () => {
+  await assert.rejects(
+    () => markdownToHtml(
+      Array.from({ length: 257 }, () => '$x$').join(' ')
+    ),
+    /Mathematical complexity exceeds budget/
+  );
+});

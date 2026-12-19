@@ -32,7 +32,7 @@ export type PdfTiming = {
   pdfGenerateMs: number;
 };
 
-export type PdfFailureStage = 'cancelled' | 'deadline' | 'html_generation' | 'chromium_launch' | 'page_render' | 'pdf_generation';
+export type PdfFailureStage = 'cancelled' | 'deadline' | 'resource_limit' | 'html_generation' | 'chromium_launch' | 'page_render' | 'pdf_generation';
 
 export type PdfDeadline = {
   at: number;
@@ -40,6 +40,52 @@ export type PdfDeadline = {
 };
 
 const MESSAGE_RENDER_CONCURRENCY = 2;
+
+export const PDF_RENDER_LIMITS = {
+  documentCharacters: 500_000,
+  messages: 500,
+  blocks: 2000,
+  blockCharacters: 128_000,
+  mathExpressionCharacters: 8192,
+  mathExpressionsPerBlock: 256,
+  mathExpressionsPerDocument: 2048,
+  htmlBytes: 12 * 1024 * 1024,
+  pdfBytes: 16 * 1024 * 1024
+} as const;
+
+class PdfResourceLimitError extends Error {
+  name = 'PdfResourceLimitError';
+}
+
+function assertDocumentBudget(document: CanonicalDocument) {
+  let characters = 0;
+  let blocks = 0;
+
+  if (document.messages.length > PDF_RENDER_LIMITS.messages) {
+    throw new PdfResourceLimitError('Too many conversation messages');
+  }
+
+  for (const message of document.messages) {
+    blocks += message.blocks.length;
+
+    for (const block of message.blocks) {
+      if (block.type !== 'markdown') continue;
+
+      if (block.markdown.length > PDF_RENDER_LIMITS.blockCharacters) {
+        throw new PdfResourceLimitError('Markdown block too large');
+      }
+
+      characters += block.markdown.length;
+    }
+
+    if (
+      characters > PDF_RENDER_LIMITS.documentCharacters ||
+      blocks > PDF_RENDER_LIMITS.blocks
+    ) {
+      throw new PdfResourceLimitError('Document complexity exceeds budget');
+    }
+  }
+}
 
 const defaultTiming = (): PdfTiming => ({
   htmlGenerationMs: 0,
@@ -229,12 +275,21 @@ function findDelimitedMath(source: string, start: number, delimiter: string) {
   return { end: end + delimiter.length, content };
 }
 
-function renderMathTokens(source: string) {
+function renderMathTokens(source: string, guard?: () => void) {
   const tokens: Array<{ token: string; html: string }> = [];
   let output = '';
   let index = 0;
 
   const addToken = (content: string, displayMode: boolean) => {
+    guard?.();
+
+    if (
+      content.length > PDF_RENDER_LIMITS.mathExpressionCharacters ||
+      tokens.length >= PDF_RENDER_LIMITS.mathExpressionsPerBlock
+    ) {
+      throw new PdfResourceLimitError('Mathematical complexity exceeds budget');
+    }
+
     const token = `GPTPDFMATH${tokens.length}TOKEN`;
     const rendered = renderMathSource(content.trim(), displayMode);
     tokens.push({
@@ -295,13 +350,16 @@ function renderMathTokens(source: string) {
   return { source: output, tokens };
 }
 
-export async function markdownToHtml(markdown: string): Promise<string> {
+export async function markdownToHtml(
+  markdown: string,
+  guard?: () => void
+): Promise<string> {
   const source = stripChatWritingWrappers(normalizeMarkdownSource(markdown));
   if (!source) return '';
 
   const normalizedSource = normalizeLatexDelimiters(source);
   const protectedCode = protectMarkdownCode(normalizedSource);
-  const tokenized = renderMathTokens(protectedCode.source);
+  const tokenized = renderMathTokens(protectedCode.source, guard);
   const tokenizedSource = tokenized.source;
 
   const file = await unified()
@@ -322,8 +380,11 @@ export async function markdownToHtml(markdown: string): Promise<string> {
   return html;
 }
 
-async function markdownToAcademicHtml(markdown: string): Promise<string> {
-  const rendered = await markdownToHtml(markdown);
+async function markdownToAcademicHtml(
+  markdown: string,
+  guard?: () => void
+): Promise<string> {
+  const rendered = await markdownToHtml(markdown, guard);
   return stylizeAcademicHtml(rendered);
 }
 
@@ -339,7 +400,27 @@ function getKatexCss(): string {
 
     // page.setContent() creates an about:blank document, so relative font
     // URLs in KaTeX's stylesheet otherwise fail to load in Chromium.
-    cachedKatexCss = css.replace(/url\((['"]?)(fonts\/[^)'"]+)\1\)/g, (match, _quote: string, relativePath: string) => {
+    // The controlled Chromium renderer supports WOFF2.
+    // Keep one verified font source instead of embedding three formats.
+    const compactCss = css.replace(
+      /src\s*:\s*([^;}]+)/g,
+      (declaration, sources: string) => {
+        const match = sources.match(
+          /url\((['"]?)(fonts\/[^)'"]+\.woff2)\1\)/i
+        );
+
+        if (
+          !match ||
+          !fs.existsSync(path.join(cssDirectory, match[2]))
+        ) {
+          return declaration;
+        }
+
+        return `src:${match[0]} format("woff2")`;
+      }
+    );
+
+    cachedKatexCss = compactCss.replace(/url\((['"]?)(fonts\/[^)'"]+)\1\)/g, (match, _quote: string, relativePath: string) => {
       const fontPath = path.join(cssDirectory, relativePath);
       if (!fs.existsSync(fontPath)) return match;
 
@@ -396,7 +477,8 @@ function assertDeadline(deadline: PdfDeadline, signal?: AbortSignal) {
 async function renderMessageHtml(
   message: CanonicalMessage,
   deadline: PdfDeadline,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mathBudget = { used: 0 }
 ) {
   assertDeadline(deadline, signal);
   const cls = message.role === 'user' ? 'msg user' : 'msg assistant';
@@ -404,7 +486,18 @@ async function renderMessageHtml(
   for (const block of message.blocks) {
     assertDeadline(deadline, signal);
     if (block.type === 'markdown') {
-      renderedBlocks.push(await markdownToAcademicHtml(block.markdown));
+      renderedBlocks.push(
+        await markdownToAcademicHtml(block.markdown, () => {
+          assertDeadline(deadline, signal);
+
+          if (++mathBudget.used >
+              PDF_RENDER_LIMITS.mathExpressionsPerDocument) {
+            throw new PdfResourceLimitError(
+              'Too many mathematical expressions'
+            );
+          }
+        })
+      );
     }
   }
   const bodyHtml = renderedBlocks.join('\n');
@@ -416,14 +509,22 @@ export async function renderMessagesHtml(
   messages: CanonicalMessage[],
   deadline: PdfDeadline,
   concurrency = MESSAGE_RENDER_CONCURRENCY,
-  renderMessage: (
+  renderMessage?: (
     message: CanonicalMessage,
     deadline: PdfDeadline,
     signal?: AbortSignal
-  ) => Promise<string> = renderMessageHtml,
+  ) => Promise<string>,
   signal?: AbortSignal
 ) {
   const sections = new Array<string>(messages.length);
+  const mathBudget = { used: 0 };
+  let renderedBytes = 0;
+
+  const render = renderMessage ?? ((
+    message: CanonicalMessage,
+    deadline: PdfDeadline,
+    signal?: AbortSignal
+  ) => renderMessageHtml(message, deadline, signal, mathBudget));
   let nextIndex = 0;
   const workerCount = Math.max(1, Math.min(concurrency, messages.length || 1));
 
@@ -432,7 +533,15 @@ export async function renderMessagesHtml(
       assertDeadline(deadline, signal);
       const index = nextIndex++;
       if (index >= messages.length) return;
-      sections[index] = await renderMessage(messages[index], deadline, signal);
+      const section = await render(messages[index], deadline, signal);
+
+      renderedBytes += Buffer.byteLength(section);
+
+      if (renderedBytes > PDF_RENDER_LIMITS.htmlBytes) {
+        throw new PdfResourceLimitError('Rendered HTML exceeds budget');
+      }
+
+      sections[index] = section;
     }
   }
 
@@ -442,6 +551,8 @@ export async function renderMessagesHtml(
 
 export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, signal?: AbortSignal) {
   // faviconDataUrl no longer embedded in body — it's used in the PDF footerTemplate instead.
+  assertDocumentBudget(conv);
+
   const messagesHtml = await renderMessagesHtml(conv.messages, deadline, MESSAGE_RENDER_CONCURRENCY, undefined, signal);
   assertDeadline(deadline, signal);
 
@@ -449,7 +560,7 @@ export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, 
   // NOTE: The pdf-footer is intentionally removed from HTML — branding is
   // injected via Puppeteer's footerTemplate which renders inside the @page
   // bottom margin. This guarantees zero content overlap on every page.
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -462,7 +573,7 @@ export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, 
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${escapeHtml(conv.title || 'ChatGPT Conversation Export')}</title>
   <style>
-    ${getKatexCss()}
+    ${messagesHtml.includes('math-engine-katex') ? getKatexCss() : ''}
     /* Minimal reset and system font stack to avoid external font loading */
     html,body{margin:0;padding:14px 18px 18px;color:#0b1220;font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, system-ui, sans-serif;font-size:13px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     a{color:inherit;text-decoration:none}
@@ -518,6 +629,12 @@ export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, 
   </div>
 </body>
 </html>`;
+
+  if (Buffer.byteLength(html) > PDF_RENDER_LIMITS.htmlBytes) {
+    throw new PdfResourceLimitError('Rendered HTML exceeds budget');
+  }
+
+  return html;
 }
 
 async function getLaunchOptions() {
@@ -866,10 +983,6 @@ export async function generatePdf(
         throw new Error(`KaTeX failed to render ${mathErrors.length} expression(s)`);
       }
     }), 'page_render', undefined, closeOwnedPage);
-    await runWithDeadline(() => ownedPage.waitForFunction(
-      () => !document.fonts || document.fonts.status === 'loaded',
-      { timeout: Math.max(1000, Math.min(deadline.remainingMs(), 15000)) }
-    ), 'page_render', undefined, closeOwnedPage);
 
     const pdfStart = Date.now();
 
@@ -933,6 +1046,10 @@ export async function generatePdf(
     }), 'pdf_generation', undefined, closeOwnedPage);
     timing.pdfGenerateMs = Date.now() - pdfStart;
 
+    if (pdf.byteLength > PDF_RENDER_LIMITS.pdfBytes) {
+      throw new PdfResourceLimitError('Generated PDF exceeds size budget');
+    }
+
     await closeOwnedPage();
 
     return { ok: true, buffer: Buffer.from(pdf), timing };
@@ -946,6 +1063,15 @@ export async function generatePdf(
     const errorMessage = err instanceof Error ? err.message : String(err);
     if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
       return { ok: false, reason: 'PDF generation was cancelled', stage: 'cancelled', timing };
+    }
+
+    if (err instanceof PdfResourceLimitError) {
+      return {
+        ok: false,
+        reason: err.message,
+        stage: 'resource_limit',
+        timing
+      };
     }
 
     const elapsed = Date.now() - start;
