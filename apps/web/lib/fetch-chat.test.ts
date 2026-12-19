@@ -4,7 +4,8 @@ import {
   CHAT_PAGE_TOO_LARGE_REASON,
   fetchChatPage,
   MAX_HTML_BYTES,
-  readHtmlWithCap
+  readHtmlWithCap,
+  validateResolvedDestination
 } from './fetch-chat';
 
 const sharedUrl = 'https://chatgpt.com/share/test-share';
@@ -222,12 +223,17 @@ test('retries an aborted attempt and succeeds before the deadline', async () => 
 
 test('does not start a retry after the overall deadline', async () => {
   let calls = 0;
+  let currentTime = 1_000;
   globalThis.fetch = async () => {
     calls += 1;
+    currentTime += 50;
     return new Response(null, { status: 503 });
   };
 
-  const result = await fetchChatPage(sharedUrl, 1, { sleep: async () => {} });
+  const result = await fetchChatPage(sharedUrl, 10, {
+    sleep: async () => {},
+    now: () => currentTime
+  });
 
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.category, 'UPSTREAM_TIMEOUT');
@@ -294,10 +300,52 @@ test('follows safe redirects', async () => {
       : responseWithBody(new TextEncoder().encode('<html>ok</html>'));
   };
 
-  const result = await fetchChatPage(sharedUrl, 1000, { sleep: async () => {} });
+  const result = await fetchChatPage(sharedUrl, 1000, {
+    sleep: async () => {},
+    lookup: async () => [{ address: '104.18.32.47' }]
+  });
 
   assert.equal(result.ok, true);
   assert.deepEqual(requested, [sharedUrl, 'https://chatgpt.com/share/redirected']);
+});
+
+test('validates public, private, reserved and failed DNS resolution outcomes deterministically', async () => {
+  const target = new URL('https://chatgpt.com/share/redirected');
+
+  assert.equal(
+    await validateResolvedDestination(target, async () => [{ address: '104.18.32.47' }, { address: '2606:4700::6812:202f' }]),
+    true
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => [{ address: '127.0.0.1' }]),
+    false
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => [{ address: '10.0.0.5' }]),
+    false
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => [{ address: '169.254.169.254' }]),
+    false
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => [{ address: '::1' }]),
+    false
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => [{ address: '104.18.32.47' }, { address: '192.168.1.1' }]),
+    false
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => []),
+    false
+  );
+  assert.equal(
+    await validateResolvedDestination(target, async () => {
+      throw Object.assign(new Error('getaddrinfo EAI_AGAIN chatgpt.com'), { code: 'EAI_AGAIN' });
+    }),
+    false
+  );
 });
 
 test('rejects unsafe redirects without retrying', async () => {

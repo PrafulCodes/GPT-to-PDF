@@ -49,13 +49,21 @@ export function isPrivateOrReservedAddress(address: string): boolean {
   return true;
 }
 
-export async function validateResolvedDestination(url: URL): Promise<boolean> {
+export type DnsLookup = (hostname: string) => Promise<Array<{ address: string }>>;
+
+const defaultDnsLookup: DnsLookup = (hostname) =>
+  dns.lookup(hostname, { all: true, verbatim: true });
+
+export async function validateResolvedDestination(
+  url: URL,
+  lookup: DnsLookup = defaultDnsLookup
+): Promise<boolean> {
   if (!isAllowedChatHost(url.hostname) || url.protocol !== 'https:' || (url.port && url.port !== '443')) {
     return false;
   }
   try {
     if (net.isIP(url.hostname)) return !isPrivateOrReservedAddress(url.hostname);
-    const addresses = await dns.lookup(url.hostname, { all: true, verbatim: true });
+    const addresses = await lookup(url.hostname);
     return addresses.length > 0 && addresses.every(({ address }) => !isPrivateOrReservedAddress(address));
   } catch {
     return false;
@@ -155,6 +163,8 @@ export type FetchChatOptions = {
   sleep?: (delayMs: number) => Promise<void>;
   random?: () => number;
   signal?: AbortSignal;
+  lookup?: DnsLookup;
+  now?: () => number;
 };
 
 function isRedirect(status: number) {
@@ -246,7 +256,8 @@ function failure(
   reason: string,
   attempt: number,
   startedAt: number,
-  retriesExhausted = false
+  retriesExhausted = false,
+  now: () => number = Date.now
 ): FetchChatFailure {
   return {
     ok: false,
@@ -255,7 +266,7 @@ function failure(
     category,
     attempt,
     retriesExhausted,
-    durationMs: Date.now() - startedAt
+    durationMs: Math.max(0, now() - startedAt)
   };
 }
 
@@ -350,23 +361,25 @@ export async function fetchChatPage(
   | { ok: true; html: string; status: number; contentType: string | null; finalUrl: string; bytes: number; attempts: number }
   | FetchChatFailure
 > {
-  const startedAt = Date.now();
+  const now = options.now || Date.now;
+  const startedAt = now();
   const startValidation = parseAndValidateChatUrl(url);
   if (!startValidation.ok) {
-    return failure('INVALID_URL', 400, startValidation.reason, 0, startedAt);
+    return failure('INVALID_URL', 400, startValidation.reason, 0, startedAt, false, now);
   }
 
   const sleep = options.sleep || ((delayMs) => defaultSleep(delayMs, options.signal));
   const random = options.random || Math.random;
+  const lookup = options.lookup || defaultDnsLookup;
 
   for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt += 1) {
     if (options.signal?.aborted) {
-      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt);
+      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt, false, now);
     }
 
-    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    const remainingMs = timeoutMs - (now() - startedAt);
     if (remainingMs <= 0) {
-      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out', attempt, startedAt, attempt > 1);
+      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out', attempt, startedAt, attempt > 1, now);
     }
 
     const controller = new AbortController();
@@ -420,7 +433,7 @@ export async function fetchChatPage(
             });
             return failure('REDIRECT_ERROR', 400, 'Redirect target is not allowed', attempt, startedAt);
           }
-          if (!(await validateResolvedDestination(nextUrl))) {
+          if (!(await validateResolvedDestination(nextUrl, lookup))) {
             await res.body?.cancel('redirect destination not allowed').catch(() => {});
             logSecurityEvent('warn', 'REDIRECT_DOMAIN_BLOCKED', {
               fromHost: currentUrl.hostname,
@@ -453,8 +466,8 @@ export async function fetchChatPage(
           if (body.status === 0) {
             lastTransientStatus = 0;
             lastTransientCategory = 'UPSTREAM_TIMEOUT';
-            if (Date.now() - startedAt >= timeoutMs) {
-              return failure('UPSTREAM_TIMEOUT', 0, body.reason, attempt, startedAt, attempt > 1);
+            if (now() - startedAt >= timeoutMs) {
+              return failure('UPSTREAM_TIMEOUT', 0, body.reason, attempt, startedAt, attempt > 1, now);
             }
             break;
           }
@@ -524,8 +537,8 @@ export async function fetchChatPage(
         if (options.signal?.aborted) {
           return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt);
         }
-        if (Date.now() - startedAt >= timeoutMs) {
-          return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out', attempt, startedAt, attempt > 1);
+        if (Date.now() - startedAt >= timeoutMs || now() - startedAt >= timeoutMs) {
+          return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out', attempt, startedAt, attempt > 1, now);
         }
         lastTransientStatus = 0;
         lastTransientCategory = 'UPSTREAM_TIMEOUT';
@@ -544,10 +557,10 @@ export async function fetchChatPage(
       return failure(lastTransientCategory, lastTransientStatus, 'Upstream request failed after retries', attempt, startedAt, true);
     }
 
-    const remainingAfterAttempt = timeoutMs - (Date.now() - startedAt);
+    const remainingAfterAttempt = timeoutMs - (now() - startedAt);
     const delayMs = retryDelay(attempt, retryAfter, random);
     if (remainingAfterAttempt <= delayMs) {
-      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out before retry', attempt, startedAt, true);
+      return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out before retry', attempt, startedAt, true, now);
     }
 
     await sleepWithSignal(delayMs, sleep, options.signal);
