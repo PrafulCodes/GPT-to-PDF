@@ -16,6 +16,17 @@ const csp = [
 ].join('; ');
 
 const nextConfig = {
+  output: 'standalone',
+  outputFileTracingRoot: require('path').join(__dirname, '../..'),
+  outputFileTracingIncludes: {
+    '/*': [
+      '../../node_modules/.prisma/client/**/*',
+    ],
+    '/api/generate-pdf': [
+      '../../node_modules/katex/dist/katex.min.css',
+      '../../node_modules/katex/dist/fonts/**/*.woff2',
+    ],
+  },
   serverExternalPackages: [
     '@sparticuz/chromium-min',
     'puppeteer-core',

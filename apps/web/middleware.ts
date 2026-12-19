@@ -3,6 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 const CANONICAL_HOST = 'www.gpttopdf.site';
 
 export function middleware(request: NextRequest) {
+  if (request.nextUrl.pathname === '/api/health') {
+    return NextResponse.next();
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     return NextResponse.next();
   }
