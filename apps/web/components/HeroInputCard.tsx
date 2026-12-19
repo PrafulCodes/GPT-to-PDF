@@ -113,18 +113,12 @@ export default function HeroInputCard() {
   const [exportStats, setExportStats] = useState<ExportStats | null>(null);
   const [kittenMessage, setKittenMessage] = useState(KITTEN_MESSAGES[0]);
   const [showSupportModal, setShowSupportModal] = useState(false);
-  const [clientPreparedInfo, setClientPreparedInfo] = useState<string | null>(null);
-  const [isClientProcessingExperiment, setIsClientProcessingExperiment] = useState(false);
   const mountedRef = useRef(true);
   const requestControllerRef = useRef<AbortController | null>(null);
   const statusResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clientProcessorRef = useRef<{ terminate: () => void } | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
-    setIsClientProcessingExperiment(
-      new URLSearchParams(window.location.search).get('experimental') === 'client-processing'
-    );
     const telemetryController = new AbortController();
     // 1. Initialize anonymous visitor_id and session_id
     let anonymousVisitorId = localStorage.getItem('anon_visitor_id');
@@ -190,8 +184,6 @@ export default function HeroInputCard() {
       mountedRef.current = false;
       telemetryController.abort();
       requestControllerRef.current?.abort();
-      clientProcessorRef.current?.terminate();
-      clientProcessorRef.current = null;
       if (statusResetTimerRef.current) {
         clearTimeout(statusResetTimerRef.current);
         statusResetTimerRef.current = null;
@@ -262,34 +254,6 @@ export default function HeroInputCard() {
     }, 4200);
 
     try {
-      if (isClientProcessingExperiment) {
-        const [retrieval, manager] = await Promise.all([
-          import('../lib/client-conversation-retrieval'),
-          import('../lib/client-processing-manager')
-        ]);
-        const retrieved = await retrieval.retrieveCanonicalDocumentForClient(trimmed, controller.signal);
-        if (!retrieved.ok) throw new Error(retrieved.message);
-
-        const processor = new manager.ClientDocumentProcessor();
-        clientProcessorRef.current = processor;
-        const processed = await processor.process(retrieved.document, 10_000);
-        if (!processed.ok) throw new Error(processed.message);
-        if (!mountedRef.current) return;
-
-        setClientPreparedInfo(
-          `Prepared locally: ${processed.document.characteristics.messages} messages, `
-          + `${processed.document.characteristics.mathExpressions} math expressions. `
-          + `PDF rendering is not enabled in this experiment.`
-        );
-        setExportStatus('done');
-        statusResetTimerRef.current = setTimeout(() => {
-          statusResetTimerRef.current = null;
-          setClientPreparedInfo(null);
-          if (mountedRef.current) setExportStatus('idle');
-        }, 5000);
-        return;
-      }
-
       const res = await fetch('/api/generate-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -407,7 +371,7 @@ export default function HeroInputCard() {
                 <span className="btn-pulse" aria-hidden />
                 <span>Generating…</span>
               </span>
-            ) : isClientProcessingExperiment ? 'Prepare locally' : 'Generate PDF'}
+            ) : 'Generate PDF'}
           </button>
         </div>
       </div>
@@ -427,7 +391,7 @@ export default function HeroInputCard() {
         {exportStatus === 'done' && (
           <div className="status-banner status-success" role="status">
             <span className="status-icon" aria-hidden>✔</span>
-            <span>{clientPreparedInfo || 'Your PDF is ready — download started.'}</span>
+            <span>Your PDF is ready — download started.</span>
           </div>
         )}
 
@@ -460,8 +424,6 @@ export default function HeroInputCard() {
             </div>
             <button type="button" className="premium-loader-cancel" onClick={() => {
               requestControllerRef.current?.abort();
-              clientProcessorRef.current?.terminate();
-              clientProcessorRef.current = null;
             }}>
               Cancel
             </button>

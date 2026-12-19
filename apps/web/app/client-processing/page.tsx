@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { CanonicalDocument } from '../../lib/canonical-document';
+import type { ClientDocumentProcessor } from '../../lib/client-processing-manager';
 
 export default function ClientProcessingPage() {
   const [shareUrl, setShareUrl] = useState('');
   const [status, setStatus] = useState('Idle');
-  const processorRef = useRef<{ terminate: () => void } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const processorRef = useRef<ClientDocumentProcessor | null>(null);
   const retrievalControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -15,6 +16,8 @@ export default function ClientProcessingPage() {
   }, []);
 
   const prepare = async () => {
+    if (busy) return;
+    setBusy(true);
     setStatus('Retrieving...');
     const controller = new AbortController();
     retrievalControllerRef.current = controller;
@@ -47,11 +50,11 @@ export default function ClientProcessingPage() {
       }
 
       setStatus('Preparing in Worker...');
-      const processor = new ClientDocumentProcessor((progress) => {
+      const processor = processorRef.current ?? new ClientDocumentProcessor((progress) => {
         setStatus(`${progress.phase}: ${progress.processedUnits}/${progress.totalUnits}`);
       });
       processorRef.current = processor;
-      const result = await processor.process(retrieved.document as CanonicalDocument, 10_000);
+      const result = await processor.process(retrieved.document, 10_000);
       if (!result.ok) {
         setStatus(result.message);
         return;
@@ -61,10 +64,16 @@ export default function ClientProcessingPage() {
         + `${result.document.characteristics.mathExpressions} math expressions, `
         + `${result.document.characteristics.codeBlocks} code blocks, `
         + `${result.document.processing.elapsedMs} ms Worker preparation, `
+        + `${result.endToEndMs.toFixed(2)} ms end-to-end, `
+        + `${result.workerInitializationMs === undefined ? 'reused' : `${result.workerInitializationMs.toFixed(2)} ms cold Worker init`}, `
+        + `${result.postMessageDurationMs.toFixed(2)} ms request clone, `
         + `${result.transferBytes} transfer bytes`
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Client processing failed.');
+    } finally {
+      if (retrievalControllerRef.current === controller) retrievalControllerRef.current = null;
+      setBusy(false);
     }
   };
 
@@ -80,8 +89,8 @@ export default function ClientProcessingPage() {
         placeholder="https://chatgpt.com/share/..."
         style={{ display: 'block', width: '100%', margin: '12px 0', padding: '10px' }}
       />
-      <button type="button" onClick={() => void prepare()} style={{ padding: '10px 16px' }}>
-        Prepare locally
+      <button type="button" onClick={() => void prepare()} disabled={busy} style={{ padding: '10px 16px' }}>
+        {busy ? 'Preparing…' : 'Prepare locally'}
       </button>
       <button
         type="button"
@@ -89,6 +98,7 @@ export default function ClientProcessingPage() {
           retrievalControllerRef.current?.abort();
           processorRef.current?.terminate();
           processorRef.current = null;
+          setBusy(false);
           setStatus('Cancelled');
         }}
         style={{ padding: '10px 16px', marginLeft: 8 }}

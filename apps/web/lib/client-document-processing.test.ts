@@ -13,17 +13,38 @@ test('prepares a valid canonical document without raw executable HTML', () => {
     warnings: [],
     messages: [{
       role: 'assistant',
-      blocks: [{ type: 'markdown', markdown: '# Heading\n\n- one\n- two\n\n```html\n<script>literal</script>\n```\n\n$E=mc^2$\n\n| Name | Count |\n| --- | --- |\n| Alpha | 7 |' }]
+      blocks: [{ type: 'markdown', markdown: '# Heading\n\n- one\n- two\n\n> quoted text\n\n```html\n<script>literal</script>\n![code sample](https://example.invalid/image.png)\n```\n\n$E=mc^2$\n\n| Name | Count |\n| --- | --- |\n| Alpha | 7 |' }]
     }]
   });
 
   assert.equal(result.ok, true);
   if (result.ok) {
     assert.equal(result.document.characteristics.messages, 1);
+    assert.match(result.document.messages[0].blocks[0].markdown, /^> quoted text/m);
+    assert.match(result.document.messages[0].blocks[0].markdown, /<script>literal<\/script>/);
+    assert.match(result.document.messages[0].blocks[0].markdown, /!\[code sample\]\(https:\/\/example\.invalid\/image\.png\)/);
     assert.ok(result.document.characteristics.mathExpressions >= 1);
     assert.ok(result.document.characteristics.codeBlocks >= 1);
     assert.ok(result.document.characteristics.tables >= 1);
     assert.doesNotMatch(result.document.messages[0].blocks[0].markdown, /<script>alert/);
+  }
+});
+
+test('strips executable raw HTML outside fenced code blocks', () => {
+  const result = prepareCanonicalDocument({
+    schemaVersion: 1,
+    title: 'Raw HTML',
+    warnings: [],
+    messages: [{
+      role: 'assistant',
+      blocks: [{ type: 'markdown', markdown: 'Before <script>alert(1)</script> and <svg onload="alert(1)"><circle/></svg> after.' }]
+    }]
+  });
+
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.doesNotMatch(result.document.messages[0].blocks[0].markdown, /<script|<svg|onload/i);
+    assert.match(result.document.messages[0].blocks[0].markdown, /Before\s+and\s+after\./);
   }
 });
 
@@ -58,6 +79,21 @@ test('removes unsafe Markdown links but preserves HTTPS links and code blocks', 
     messages: [{
       role: 'assistant',
       blocks: [{ type: 'markdown', markdown: '[safe](https://example.com) [bad](javascript:alert(1))\n\n```html\n<a href=\"javascript:alert(1)\">literal</a>\n```' }]
+    }]
+  });
+
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.code, 'UNSAFE_CONTENT');
+});
+
+test('rejects Markdown image references before client rendering', () => {
+  const result = prepareCanonicalDocument({
+    schemaVersion: 1,
+    title: 'Images',
+    warnings: [],
+    messages: [{
+      role: 'assistant',
+      blocks: [{ type: 'markdown', markdown: '![remote image](https://example.invalid/image.png)' }]
     }]
   });
 

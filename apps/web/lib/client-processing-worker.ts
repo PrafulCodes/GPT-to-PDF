@@ -25,7 +25,12 @@ export type ClientProcessingProgress = {
   totalUnits: number;
 };
 
+export type ClientProcessingReady = {
+  type: 'ready';
+};
+
 export type ClientProcessingResponse =
+  | ClientProcessingReady
   | {
       type: 'success';
       jobId: string;

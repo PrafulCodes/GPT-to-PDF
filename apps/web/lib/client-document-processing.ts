@@ -84,11 +84,13 @@ function escapeRawHtmlOutsideCode(source: string): string {
   const noHtml = protectedCode.source
     .replace(/<(?:script|style|iframe|object|embed|svg|math|link|meta)[^>]*>[\s\S]*?<\/(?:script|style|iframe|object|embed|svg|math|link|meta)>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<[^>\n]+>/g, '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/<[^>\n]+>/g, '');
   return protectedCode.restore(noHtml);
+}
+
+function containsMarkdownImage(source: string): boolean {
+  const protectedCode = protectCodeFences(source).source.replace(/`[^`\n]+`/g, '');
+  return /!\[[^\]\n]*\]\([^) \n]+(?:\s+["'][^"']*["'])?\)/.test(protectedCode);
 }
 
 function safeMarkdownLinks(source: string): { source: string; unsafeLinkFound: boolean } {
@@ -174,6 +176,7 @@ export function prepareCanonicalDocument(
   let mathExpressions = 0;
   let unsafeLinkFound = false;
   let unsafeMathFound = false;
+  let imageReferenceFound = false;
 
   const preparedMessages: PreparedDocument['messages'] = [];
 
@@ -184,6 +187,7 @@ export function prepareCanonicalDocument(
 
       let markdown = normalizeMarkdownSource(block.markdown);
       markdown = normalizeLatexDelimiters(markdown);
+      imageReferenceFound ||= containsMarkdownImage(markdown);
       markdown = escapeRawHtmlOutsideCode(markdown);
 
       const links = safeMarkdownLinks(markdown);
@@ -214,11 +218,11 @@ export function prepareCanonicalDocument(
     if (preparedBlocks.length > 0) preparedMessages.push({ role: message.role, blocks: preparedBlocks });
   }
 
-  if (unsafeLinkFound) {
+  if (unsafeLinkFound || imageReferenceFound) {
     return {
       ok: false,
       code: 'UNSAFE_CONTENT',
-      message: 'Unsupported or unsafe Markdown links were removed.'
+      message: 'Unsupported or unsafe Markdown links or image references were found.'
     };
   }
   if (unsafeMathFound || mathExpressions > CLIENT_PROCESSING_BUDGETS.mathExpressions) {

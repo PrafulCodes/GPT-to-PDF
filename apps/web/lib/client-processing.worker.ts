@@ -89,3 +89,5 @@ workerScope.onmessage = (event) => {
   });
   activeJobId = null;
 };
+
+workerScope.postMessage({ type: 'ready' });
