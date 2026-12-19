@@ -242,7 +242,12 @@ test('cancels a pending Chromium page render and closes only its request page', 
     waitForFunction: async () => undefined,
     pdf: async () => Buffer.from('%PDF-1.4')
   } as unknown as Page;
-  const browserProvider = async () => ({ newPage: async () => page });
+  const browserProvider = async () => ({
+    createBrowserContext: async () => ({
+      newPage: async () => page,
+      close: async () => page.close()
+    })
+  });
 
   const generation = generatePdf(
     canonicalDocument('Cancelled render', [{ role: 'assistant', markdown: 'Cancelled render' }]),
@@ -277,10 +282,13 @@ test('closes a Chromium page created after its request has already cancelled', a
     resolveNewPage = resolve;
   });
   const browserProvider = async () => ({
-    newPage: () => {
-      markNewPageStarted();
-      return pendingPage;
-    }
+    createBrowserContext: async () => ({
+      newPage: () => {
+        markNewPageStarted();
+        return pendingPage;
+      },
+      close: async () => undefined
+    })
   });
   const generation = generatePdf(
     canonicalDocument('Late page', [{ role: 'assistant', markdown: 'Late page' }]),

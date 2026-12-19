@@ -1,5 +1,5 @@
 import puppeteer from 'puppeteer';
-import type { Browser, Page } from 'puppeteer';
+import type { Browser, BrowserContext, Page } from 'puppeteer';
 // @sparticuz/chromium-min does NOT bundle the binary — it downloads it at runtime
 // from the URL passed to executablePath(). This keeps the function under Vercel's 50MB limit.
 import chromium from '@sparticuz/chromium-min';
@@ -528,7 +528,7 @@ async function getLaunchOptions() {
 
   let launchOptions: any = {
     defaultViewport: { width: 900, height: 1120 },
-    ignoreHTTPSErrors: true,
+    timeout: 20_000,
     // Keep Puppeteer's protocol deadline aligned with the route's 55s absolute
     // budget. The outer deadline remains authoritative and fails sooner.
     protocolTimeout: 55_000
@@ -536,7 +536,19 @@ async function getLaunchOptions() {
 
   const fs = require('fs');
 
-  if (isVercel) {
+  const configuredPath =
+    process.env.CHROME_PATH ||
+    process.env.PUPPETEER_EXECUTABLE_PATH;
+
+  if (configuredPath) {
+    fs.accessSync(configuredPath, fs.constants.X_OK);
+
+    launchOptions = {
+      ...launchOptions,
+      executablePath: configuredPath,
+      headless: true
+    };
+  } else if (isVercel) {
     // chromium-min requires a hosted binary URL.
     // Set CHROMIUM_REMOTE_EXEC_PATH on Vercel to the GitHub releases tar URL for v133:
     // https://github.com/Sparticuz/chromium/releases/download/v133.0.0/chromium-v133.0.0-pack.tar
@@ -593,7 +605,7 @@ async function getLaunchOptions() {
 
 async function getSharedBrowser(): Promise<Browser> {
   if (!sharedBrowserPromise) {
-    sharedBrowserPromise = (async () => {
+    const launching = (async () => {
       const launchOptions = await getLaunchOptions();
 
       let browser: any;
@@ -606,16 +618,31 @@ async function getSharedBrowser(): Promise<Browser> {
       }
 
       browser.on('disconnected', () => {
-        sharedBrowserPromise = null;
+        if (sharedBrowserPromise === launching) {
+          sharedBrowserPromise = null;
+        }
       });
       return browser;
     })();
+
+    sharedBrowserPromise = launching;
   }
 
+  const pending = sharedBrowserPromise;
+
   try {
-    return await sharedBrowserPromise;
+    const browser = await pending;
+
+    if (!browser.connected) {
+      throw new Error('Chromium disconnected during initialization');
+    }
+
+    return browser;
   } catch (error) {
-    sharedBrowserPromise = null;
+    if (sharedBrowserPromise === pending) {
+      sharedBrowserPromise = null;
+    }
+
     throw error;
   }
 }
@@ -665,7 +692,11 @@ export async function generatePdf(
   timeoutMs = 30000,
   deadline = createPdfDeadline(timeoutMs),
   signal?: AbortSignal,
-  browserProvider: () => Promise<Pick<Browser, 'newPage'>> = getSharedBrowser
+  browserProvider: () => Promise<{
+    createBrowserContext(): Promise<
+      Pick<BrowserContext, 'newPage' | 'close'>
+    >
+  }> = getSharedBrowser
 ): Promise<
   { ok: true; buffer: Buffer; timing: PdfTiming } |
   { ok: false; reason: string; stage: PdfFailureStage; timing: PdfTiming }
@@ -673,6 +704,7 @@ export async function generatePdf(
   const timing = defaultTiming();
   const start = Date.now();
   let page: Page | null = null;
+  let context: Pick<BrowserContext, 'newPage' | 'close'> | null = null;
   let pageClosePromise: Promise<void> | null = null;
   let cleanupFailureReported = false;
   let stage: PdfFailureStage = 'html_generation';
@@ -697,13 +729,25 @@ export async function generatePdf(
   };
   const closeOwnedPage = () => {
     if (pageClosePromise) return pageClosePromise;
-    if (!page) return Promise.resolve();
+    if (!context && !page) return Promise.resolve();
 
+    const ownedContext = context;
     const ownedPage = page;
+
+    context = null;
     page = null;
-    pageClosePromise = Promise.resolve().then(() => ownedPage.close());
+
+    pageClosePromise = Promise.resolve().then(async () => {
+      if (ownedContext) {
+        await ownedContext.close();
+      } else if (ownedPage) {
+        await ownedPage.close();
+      }
+    });
+
     return pageClosePromise;
   };
+
   const runWithDeadline = async <T>(
     operation: () => Promise<T>,
     operationStage: PdfFailureStage,
@@ -776,12 +820,23 @@ export async function generatePdf(
     const browser = await runWithDeadline(browserProvider, 'chromium_launch');
     timing.chromiumLaunchMs = Date.now() - launchStart;
 
+    context = await runWithDeadline(
+      () => browser.createBrowserContext(),
+      'chromium_launch',
+      async (lateContext) => {
+        await lateContext.close();
+      }
+    );
+
+    const ownedContext = context;
+
     page = await runWithDeadline(
-      () => browser.newPage(),
+      () => ownedContext.newPage(),
       'chromium_launch',
       async (latePage) => {
         await latePage.close();
-      }
+      },
+      closeOwnedPage
     );
     const ownedPage = page;
     if (!ownedPage) throw new Error('Chromium page was not created');
