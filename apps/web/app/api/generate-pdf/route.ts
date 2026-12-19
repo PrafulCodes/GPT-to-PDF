@@ -286,17 +286,37 @@ export async function POST(req: NextRequest) {
     const fileName = createPdfFileName(retrieved.document.title);
     const pdfBuffer = pdfResult.buffer;
 
-    scheduleAfterResponse(async () => {
-      const updatedStats = await incrementPdfGenerationStats(pdfBuffer.byteLength);
-      if (!updatedStats) {
-        logSecurityEvent('error', 'PDF_GENERATION_FAILED', {
-          route: '/api/generate-pdf',
-          stage: 'stats_increment',
-          reason: 'persistent_stats_unavailable',
-          ip
+    // Persist successful generation before responding to the client.
+    const updatedStats = await incrementPdfGenerationStats(
+      pdfBuffer.byteLength
+    );
+
+    if (!updatedStats) {
+      logSecurityEvent('error', 'PDF_GENERATION_FAILED', {
+        route: '/api/generate-pdf',
+        stage: 'stats_increment',
+        reason: 'persistent_stats_unavailable',
+        ip
+      });
+
+      if (process.env.NODE_ENV === 'production') {
+        recordExportEvent(
+          false,
+          'Persistent counter unavailable',
+          'stats_increment',
+          503
+        );
+
+        return errorResponse(503, {
+          error: true,
+          code: 'STATS_UNAVAILABLE',
+          message: 'Service temporarily unavailable. Please try again shortly.'
+        }, {
+          'Retry-After': '30'
         });
       }
-    }, 'pdf_stats_increment');
+    }
+
     recordExportEvent(true, null, null, 200, pdfBuffer.byteLength);
 
     pipeline.start('pdf_response_delivery');

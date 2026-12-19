@@ -346,3 +346,19 @@ model Alert {
 
   @@index([timestamp])
 }
+
+
+model PdfCounter {
+  id          Int      @id
+  totalCount  BigInt
+  totalBytes  BigInt
+  newExports  BigInt   @default(0)
+  updatedAt   DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model PdfCounterCheckpoint {
+  totalCount BigInt   @id
+  totalBytes BigInt
+  newExports BigInt
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+}
