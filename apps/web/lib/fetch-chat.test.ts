@@ -5,7 +5,9 @@ import {
   fetchChatPage,
   MAX_HTML_BYTES,
   readHtmlWithCap,
-  validateResolvedDestination
+  validateResolvedDestination,
+  createPublicLookup,
+  isPrivateOrReservedAddress
 } from './fetch-chat';
 
 const sharedUrl = 'https://chatgpt.com/share/test-share';
@@ -414,4 +416,94 @@ test('recovers from crawler preview stub using backend-api fallback', async () =
   assert.equal(calls.length, 2);
   assert.equal(calls[0], sharedUrl);
   assert.match(calls[1], /backend-api\/share\/test-share/);
+});
+
+
+test('rejects unsafe and special-use IPv6 destinations', () => {
+  for (const address of [
+    '::1',
+    '::ffff:127.0.0.1',
+    '::ffff:169.254.169.254',
+    '64:ff9b::7f00:1',
+    'fc00::1',
+    'fe80::1',
+    '2001::1',
+    '2001:db8::1',
+    '2002::1',
+    '3fff::1'
+  ]) {
+    assert.equal(
+      isPrivateOrReservedAddress(address),
+      true,
+      address
+    );
+  }
+
+  assert.equal(
+    isPrivateOrReservedAddress('2606:4700::6812:202f'),
+    false
+  );
+});
+
+test('connection-level DNS blocks private addresses before connecting', async () => {
+  const { Agent } = await import('undici');
+  let resolutions = 0;
+
+  const dispatcher = new Agent({
+    connect: {
+      lookup: createPublicLookup(async () => {
+        resolutions++;
+        return [{ address: '127.0.0.1' }];
+      })
+    }
+  });
+
+  try {
+    const init = {
+      dispatcher,
+      signal: AbortSignal.timeout(3000)
+    };
+
+    await assert.rejects(
+      originalFetch(sharedUrl, init),
+      (error: unknown) =>
+        error instanceof Error &&
+        String(error.cause).includes(
+          'Unsafe upstream DNS destination'
+        )
+    );
+
+    assert.ok(resolutions > 0);
+  } finally {
+    await dispatcher.destroy();
+  }
+});
+
+test('backend fallback never automatically follows redirects', async () => {
+  const stub = '<html><head><meta property="og:title" content="Check out this chat"></head><body>Check out this chat</body></html>';
+  const calls: string[] = [];
+
+  globalThis.fetch = async (input, init) => {
+    calls.push(String(input));
+
+    assert.equal(init?.redirect, 'manual');
+
+    if (String(input).includes('backend-api')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: 'https://example.invalid/blocked'
+        }
+      });
+    }
+
+    return responseWithBody(new TextEncoder().encode(stub));
+  };
+
+  await fetchChatPage(sharedUrl, 1000, {
+    sleep: async () => {}
+  });
+
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].includes('backend-api'));
 });

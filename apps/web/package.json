@@ -36,6 +36,7 @@
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.2",
     "tailwindcss": "^3.4.7",
+    "undici": "^7.30.5",
     "unified": "^11.0.5",
     "zod": "^4.4.3"
   },

@@ -2,6 +2,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import dns from 'node:dns/promises';
+import type { LookupOptions, LookupAddress } from 'node:dns';
+import type { LookupFunction } from 'node:net';
+import { Agent } from 'undici';
 
 import { isAllowedChatHost, parseAndValidateChatUrl } from './validate-url';
 import { logSecurityEvent } from './security';
@@ -25,6 +28,7 @@ export function isPrivateOrReservedAddress(address: string): boolean {
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
+      (a === 192 && b === 88 && c === 99) ||
       (a === 198 && (b === 18 || b === 19)) ||
       (a === 192 && b === 0) ||
       (a === 198 && b === 51 && c === 100) ||
@@ -34,16 +38,17 @@ export function isPrivateOrReservedAddress(address: string): boolean {
   }
   if (family === 6) {
     const normalized = address.toLowerCase();
+    const first = parseInt(normalized.split(':')[0], 16);
+    const second = parseInt(normalized.split(':')[1] || '0', 16);
+
     return (
-      normalized === '::' ||
-      normalized === '::1' ||
-      normalized.startsWith('fc') ||
-      normalized.startsWith('fd') ||
-      normalized.startsWith('fe8') ||
-      normalized.startsWith('fe9') ||
-      normalized.startsWith('fea') ||
-      normalized.startsWith('feb') ||
-      normalized.startsWith('ff')
+      !Number.isFinite(first) ||
+      first < 0x2000 ||
+      first >= 0x4000 ||
+      (first === 0x2001 && second <= 0x01ff) ||
+      (first === 0x2001 && second === 0x0db8) ||
+      first === 0x2002 ||
+      first === 0x3fff
     );
   }
   return true;
@@ -53,6 +58,102 @@ export type DnsLookup = (hostname: string) => Promise<Array<{ address: string }>
 
 const defaultDnsLookup: DnsLookup = (hostname) =>
   dns.lookup(hostname, { all: true, verbatim: true });
+
+export function createPublicLookup(
+  lookup: DnsLookup = defaultDnsLookup
+): LookupFunction {
+  return ((
+    hostname: string,
+    options: LookupOptions,
+    callback: (
+      error: NodeJS.ErrnoException | null,
+      address: string | LookupAddress[],
+      family?: number
+    ) => void
+  ) => {
+    void (async () => {
+      if (!isAllowedChatHost(hostname)) {
+        throw new Error('Upstream hostname is not allowed');
+      }
+
+      const resolved = await lookup(hostname);
+
+      if (
+        resolved.length === 0 ||
+        resolved.some(({ address }) =>
+          isPrivateOrReservedAddress(address)
+        )
+      ) {
+        throw new Error('Unsafe upstream DNS destination');
+      }
+
+      const addresses = resolved
+        .map(({ address }) => ({
+          address,
+          family: net.isIP(address)
+        }))
+        .filter(({ family }) =>
+          !options.family || family === options.family
+        );
+
+      if (!addresses.length) {
+        throw new Error('No compatible public IP address');
+      }
+
+      return addresses;
+    })().then(
+      (addresses) => {
+        if (options.all) {
+          callback(null, addresses);
+        } else {
+          callback(
+            null,
+            addresses[0].address,
+            addresses[0].family
+          );
+        }
+      },
+      (error: NodeJS.ErrnoException) => {
+        callback(error, '', 0);
+      }
+    );
+  }) as LookupFunction;
+}
+
+const upstreamAgent = new Agent({
+  connect: {
+    lookup: createPublicLookup()
+  }
+});
+
+type GuardedRequestInit = RequestInit & {
+  dispatcher: Agent;
+};
+
+function fetchAllowedUpstream(
+  input: string,
+  init: RequestInit
+): Promise<Response> {
+  const target = new URL(input);
+
+  if (
+    target.protocol !== 'https:' ||
+    !isAllowedChatHost(target.hostname) ||
+    (target.port && target.port !== '443') ||
+    target.username ||
+    target.password
+  ) {
+    throw new Error('Upstream URL is not allowed');
+  }
+
+  const guardedInit: GuardedRequestInit = {
+    ...init,
+    redirect: 'manual',
+    dispatcher: upstreamAgent
+  };
+
+  return fetch(input, guardedInit);
+}
 
 export async function validateResolvedDestination(
   url: URL,
@@ -402,7 +503,7 @@ export async function fetchChatPage(
 
         visited.add(normalizedCurrent);
 
-        const res = await fetch(normalizedCurrent, {
+        const res = await fetchAllowedUpstream(normalizedCurrent, {
           method: 'GET',
           redirect: 'manual',
           headers: BROWSER_NAVIGATION_HEADERS,
@@ -482,7 +583,7 @@ export async function fetchChatPage(
           const shareId = extractShareId(currentUrl);
           if (shareId) {
             try {
-              const apiRes = await fetch(`https://chatgpt.com/backend-api/share/${shareId}`, {
+              const apiRes = await fetchAllowedUpstream(`https://chatgpt.com/backend-api/share/${shareId}`, {
                 method: 'GET',
                 headers: {
                   'User-Agent': BROWSER_USER_AGENT,
@@ -509,6 +610,8 @@ export async function fetchChatPage(
                     attempts: attempt
                   };
                 }
+              } else {
+                await apiRes.body?.cancel().catch(() => {});
               }
             } catch {
               // fallback failed, continue with original body
@@ -537,7 +640,7 @@ export async function fetchChatPage(
         if (options.signal?.aborted) {
           return failure('UPSTREAM_TIMEOUT', 0, 'Fetch cancelled', attempt, startedAt);
         }
-        if (Date.now() - startedAt >= timeoutMs || now() - startedAt >= timeoutMs) {
+        if (now() - startedAt >= timeoutMs) {
           return failure('UPSTREAM_TIMEOUT', 0, 'Fetch timed out', attempt, startedAt, attempt > 1, now);
         }
         lastTransientStatus = 0;
