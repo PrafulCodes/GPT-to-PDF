@@ -222,6 +222,12 @@ test('cancels a pending Chromium page render and closes only its request page', 
     markRenderStarted = resolve;
   });
   const page = {
+    setJavaScriptEnabled: async () => undefined,
+    setOfflineMode: async () => undefined,
+    setRequestInterception: async () => undefined,
+    on: () => undefined,
+
+
     close: async () => {
       closeCalls += 1;
       finishRender();
@@ -362,4 +368,25 @@ test('uses actionable server errors and a safe fallback for failed exports', () 
   }), 'This conversation is too large to safely export within the time limit. Try a shorter conversation.');
   assert.equal(getExportErrorMessage({ error: true }), 'PDF generation failed. Please try again.');
   assert.equal(getExportErrorMessage(null, 'Retry later.'), 'Retry later.');
+});
+
+
+test('renderer blocks external images and unsafe links', async () => {
+  const html = await buildHtml(
+    canonicalDocument('Security fixture', [{
+      role: 'assistant',
+      markdown: [
+        '![External image](https://example.invalid/tracker.png)',
+        '[Safe link](https://example.com)',
+        '[Unsafe link](javascript:alert%281%29)'
+      ].join('\\n\\n')
+    }]),
+    createPdfDeadline(10000)
+  );
+
+  assert.match(html, /Content-Security-Policy/);
+  assert.match(html, /External image/);
+  assert.match(html, /href="https:\/\/example\.com"/);
+  assert.doesNotMatch(html, /src="https?:/);
+  assert.doesNotMatch(html, /href="javascript:/i);
 });

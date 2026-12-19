@@ -67,6 +67,62 @@ function stylizeAcademicHtml(html: string): string {
   const $ = load(`<div id="root">${html}</div>`, undefined, false);
   const root = $('#root');
 
+  // Do not allow conversation content to trigger external media loads.
+  root.find('img').each((_, element) => {
+    const node = $(element);
+    const alt = node.attr('alt') || 'Image unavailable';
+    node.replaceWith($('<span></span>').text(alt));
+  });
+
+  root.find(
+    'script, iframe, object, embed, link, meta, base, ' +
+    'foreignObject, foreignobject, form, audio, video, source'
+  ).remove();
+
+  root.find('*').each((_, element) => {
+    const node = $(element);
+
+    for (const name of Object.keys(node.attr() || {})) {
+      const lower = name.toLowerCase();
+
+      if (
+        lower.startsWith('on') ||
+        ['src', 'srcset', 'ping', 'formaction'].includes(lower)
+      ) {
+        node.removeAttr(name);
+      }
+    }
+
+    for (const attribute of ['href', 'xlink:href']) {
+      const value = node.attr(attribute);
+
+      if (!value) continue;
+
+      if (value.startsWith('#')) continue;
+
+      if (node.is('a')) {
+        try {
+          const target = new URL(value);
+
+          if (
+            ['https:', 'http:', 'mailto:'].includes(target.protocol)
+          ) {
+            continue;
+          }
+        } catch {}
+      }
+
+      node.removeAttr(attribute);
+    }
+  });
+
+
+
+
+
+
+
+
   root.find('p').each((_, element) => {
     const node = $(element);
     const text = node.text().replace(/\s+/g, ' ').trim();
@@ -397,6 +453,12 @@ export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, 
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+
+
+
+
+
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${escapeHtml(conv.title || 'ChatGPT Conversation Export')}</title>
   <style>
@@ -571,6 +633,33 @@ export function prewarmBrowser() {
   }
 }
 
+export function isAllowedPdfResource(url: string): boolean {
+  return url.startsWith('data:') || url === 'about:blank';
+}
+
+export async function securePdfPage(page: Page): Promise<void> {
+  await page.setJavaScriptEnabled(false);
+  await page.setOfflineMode(true);
+
+  page.on('request', (request) => {
+    if (request.isInterceptResolutionHandled()) return;
+
+    const operation = isAllowedPdfResource(request.url())
+      ? request.continue()
+      : request.abort('blockedbyclient');
+
+    void operation.catch(() => {
+      // The page may have closed during cancellation.
+    });
+  });
+
+  await page.setRequestInterception(true);
+}
+
+
+
+
+
 export async function generatePdf(
   conv: CanonicalDocument,
   timeoutMs = 30000,
@@ -696,6 +785,17 @@ export async function generatePdf(
     );
     const ownedPage = page;
     if (!ownedPage) throw new Error('Chromium page was not created');
+
+    await runWithDeadline(
+      () => securePdfPage(ownedPage),
+      'page_render',
+      undefined,
+      closeOwnedPage
+    );
+
+
+
+
 
     const renderStart = Date.now();
     await runWithDeadline(() => ownedPage.setContent(html, {
