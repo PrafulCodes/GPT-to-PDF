@@ -637,6 +637,14 @@ export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, 
   return html;
 }
 
+export function getChromiumLaunchArgs(existingArgs: readonly string[] = []): string[] {
+  const args = Array.from(new Set(existingArgs));
+  if (!args.includes('--disable-dev-shm-usage')) {
+    args.push('--disable-dev-shm-usage');
+  }
+  return args;
+}
+
 async function getLaunchOptions() {
   // Detect environment: prefer Vercel detection for production serverless
   const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_URL);
@@ -648,7 +656,8 @@ async function getLaunchOptions() {
     timeout: 20_000,
     // Keep Puppeteer's protocol deadline aligned with the route's 55s absolute
     // budget. The outer deadline remains authoritative and fails sooner.
-    protocolTimeout: 55_000
+    protocolTimeout: 55_000,
+    args: getChromiumLaunchArgs()
   };
 
   const fs = require('fs');
@@ -680,7 +689,7 @@ async function getLaunchOptions() {
 
     launchOptions = {
       ...launchOptions,
-      args: chromium.args,
+      args: getChromiumLaunchArgs(chromium.args),
       executablePath,
       headless: true
     };

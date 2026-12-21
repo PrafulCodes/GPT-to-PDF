@@ -23,9 +23,10 @@ RUN npm run build -- --concurrency=1
 
 RUN test -f apps/web/.next/standalone/apps/web/server.js
 
-FROM docker.io/library/node:22-bookworm-slim AS runtime
+FROM docker.io/library/debian:trixie-slim AS runtime
 
 ENV NODE_ENV=production \
+    HOME=/home/node \
     NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME=0.0.0.0 \
     PORT=3000 \
@@ -34,12 +35,12 @@ ENV NODE_ENV=production \
 
 RUN apt-get update && apt-get install -y \
     --no-install-recommends \
-    ca-certificates openssl \
+    ca-certificates openssl libstdc++6 libgcc-s1 libatomic1 \
     fonts-liberation fonts-noto-core fonts-noto-cjk \
     fonts-noto-color-emoji \
-    libasound2 libatk-bridge2.0-0 libatk1.0-0 \
-    libcairo2 libcups2 libdbus-1-3 libexpat1 \
-    libfontconfig1 libgbm1 libglib2.0-0 libgtk-3-0 \
+    libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
+    libcairo2 libcups2t64 libdbus-1-3 libexpat1 \
+    libfontconfig1 libgbm1 libglib2.0-0t64 libgtk-3-0t64 \
     libnspr4 libnss3 libpango-1.0-0 \
     libpangocairo-1.0-0 libx11-6 libx11-xcb1 \
     libxcb1 libxcomposite1 libxdamage1 libxext6 \
@@ -47,6 +48,13 @@ RUN apt-get update && apt-get install -y \
     libxkbcommon0 libdrm2 libxrender1 libxss1 \
     libxtst6 libxi6 libxcursor1 \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
+
+RUN groupadd --gid 1000 node \
+    && useradd --uid 1000 --gid 1000 \
+       --create-home --shell /usr/sbin/nologin node \
+    && node --version
 
 WORKDIR /app
 
