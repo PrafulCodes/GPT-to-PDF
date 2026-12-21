@@ -21,8 +21,9 @@ async function main() {
     }
   });
 
+  process.env.TRUST_PROXY_HOPS = '1';
   assert.equal(getClientIp(req), '203.0.113.7');
-  console.log('Trusted Azure client IP extraction: PASS');
+  console.log('Trusted proxy client IP extraction: PASS');
 
   const results = await Promise.all(
     Array.from({ length: 25 }, () =>

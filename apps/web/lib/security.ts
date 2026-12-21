@@ -68,13 +68,33 @@ export function logSecurityEvent(level: 'info' | 'warn' | 'error', code: Securit
 
 type RequestLike = Pick<Request, 'headers'> | Pick<NextRequest, 'headers'>;
 
+const MAX_TRUSTED_PROXY_HOPS = 10;
+
+export function parseTrustedProxyHops(raw = process.env.TRUST_PROXY_HOPS): number {
+  if (!raw) return 0;
+  if (!/^(?:0|[1-9]\d*)$/.test(raw)) return 0;
+
+  const hops = Number(raw);
+  if (!Number.isSafeInteger(hops) || hops > MAX_TRUSTED_PROXY_HOPS) {
+    return 0;
+  }
+
+  return hops;
+}
+
 export function getClientIp(req: RequestLike) {
-  if (process.env.TRUST_AZURE_INGRESS === '1') {
-    const addresses = (req.headers.get('x-forwarded-for') || '')
+  const trustedHops = parseTrustedProxyHops();
+  if (trustedHops > 0) {
+    const rawForwardedFor = req.headers.get('x-forwarded-for');
+    if (!rawForwardedFor) return 'unknown';
+
+    const addresses = rawForwardedFor
       .split(',')
       .map(value => value.trim());
 
-    const trusted = addresses[addresses.length - 1];
+    if (addresses.length < trustedHops) return 'unknown';
+
+    const trusted = addresses[addresses.length - trustedHops];
 
     return trusted && isIP(trusted) ? trusted : 'unknown';
   }

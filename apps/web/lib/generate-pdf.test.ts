@@ -5,6 +5,7 @@ import {
   createPdfDeadline,
   buildHtml,
   generatePdf,
+  getChromiumLaunchArgs,
   markdownToHtml,
   renderMessagesHtml
 } from './generate-pdf';
@@ -488,4 +489,20 @@ test('rejects excessive mathematical expressions per block', async () => {
     ),
     /Mathematical complexity exceeds budget/
   );
+});
+
+test('adds --disable-dev-shm-usage once without adding --no-sandbox', () => {
+  const defaultArgs = getChromiumLaunchArgs();
+  assert.deepEqual(defaultArgs, ['--disable-dev-shm-usage']);
+  assert.equal(defaultArgs.includes('--no-sandbox'), false);
+
+  const dedupedArgs = getChromiumLaunchArgs(['--disable-dev-shm-usage', '--lang=en-US', '--disable-dev-shm-usage', '--lang=en-US']);
+  assert.deepEqual(dedupedArgs, ['--disable-dev-shm-usage', '--lang=en-US']);
+  assert.equal(dedupedArgs.filter((arg) => arg === '--disable-dev-shm-usage').length, 1);
+  assert.equal(dedupedArgs.includes('--no-sandbox'), false);
+
+  const appendedArgs = getChromiumLaunchArgs(['--lang=en-US']);
+  assert.deepEqual(appendedArgs, ['--lang=en-US', '--disable-dev-shm-usage']);
+  assert.equal(appendedArgs.filter((arg) => arg === '--disable-dev-shm-usage').length, 1);
+  assert.equal(appendedArgs.includes('--no-sandbox'), false);
 });
