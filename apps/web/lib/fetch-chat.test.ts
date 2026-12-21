@@ -7,7 +7,8 @@ import {
   readHtmlWithCap,
   validateResolvedDestination,
   createPublicLookup,
-  isPrivateOrReservedAddress
+  isPrivateOrReservedAddress,
+  isDebugChatCaptureEnabled
 } from './fetch-chat';
 
 const sharedUrl = 'https://chatgpt.com/share/test-share';
@@ -15,6 +16,29 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+});
+
+test('raw chat HTML capture is enabled only by an explicit development opt-in', () => {
+  assert.equal(
+    isDebugChatCaptureEnabled({
+      NODE_ENV: 'development',
+      GPTPDF_DEBUG_CHAT_HTML: '1'
+    }),
+    true
+  );
+
+  assert.equal(
+    isDebugChatCaptureEnabled({
+      NODE_ENV: 'production',
+      GPTPDF_DEBUG_CHAT_HTML: '1'
+    }),
+    false
+  );
+
+  assert.equal(
+    isDebugChatCaptureEnabled({ NODE_ENV: 'development' }),
+    false
+  );
 });
 
 function responseWithBody(body: Uint8Array, headers?: Record<string, string>) {

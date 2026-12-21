@@ -21,8 +21,12 @@ type StageState = {
 };
 
 function deploymentId() {
-  const commit = process.env.VERCEL_GIT_COMMIT_SHA;
-  return commit ? commit.slice(0, 12) : 'local';
+  const version = process.env.DEPLOYMENT_VERSION
+    ?.trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '')
+    .slice(0, 64);
+
+  return version || 'local';
 }
 
 export function createPipelineObserver(correlationId: string = randomUUID()) {

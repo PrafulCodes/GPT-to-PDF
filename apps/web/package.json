@@ -16,7 +16,6 @@
   "dependencies": {
     "@repo/analytics": "*",
     "@repo/db": "*",
-    "@sparticuz/chromium-min": "^133.0.0",
     "autoprefixer": "^10.4.0",
     "cheerio": "^1.0.0-rc.12",
     "katex": "0.18.2",
@@ -24,7 +23,6 @@
     "next": "15.5.31",
     "postcss": "^8.4.0",
     "puppeteer": "^25.0.4",
-    "puppeteer-core": "^25.0.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-markdown": "^10.1.0",

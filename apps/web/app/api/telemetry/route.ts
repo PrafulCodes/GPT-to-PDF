@@ -71,11 +71,7 @@ export async function POST(req: NextRequest) {
 
     const body = bodyResult.data;
     
-    // Extract Vercel geography and client user-agent headers
-    const country = req.headers.get('x-vercel-ip-country') || undefined;
-    const region = req.headers.get('x-vercel-ip-country-region') || undefined;
-    const city = req.headers.get('x-vercel-ip-city') || undefined;
-    const timezone = req.headers.get('x-vercel-ip-timezone') || undefined;
+    // Geography remains payload-supplied until trusted provider headers are documented.
     const userAgent = req.headers.get('user-agent') || undefined;
 
     const payloads = Array.isArray(body) ? body : [body];
@@ -85,10 +81,6 @@ export async function POST(req: NextRequest) {
 
     const enrichedPayloads = payloads.map((payload) => ({
       ...payload,
-      country: country || payload.country,
-      region: region || payload.region,
-      city: city || payload.city,
-      timezone: timezone || payload.timezone,
       userAgent: userAgent || payload.userAgent
     }));
 

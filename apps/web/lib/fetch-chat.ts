@@ -202,14 +202,23 @@ export function isCrawlerStub(html: string): boolean {
   );
 }
 
+type DebugChatEnvironment = Partial<
+  Pick<NodeJS.ProcessEnv, 'NODE_ENV' | 'GPTPDF_DEBUG_CHAT_HTML'>
+>;
+
+export function isDebugChatCaptureEnabled(
+  environment: DebugChatEnvironment = process.env
+): boolean {
+  return environment.NODE_ENV === 'development' &&
+    environment.GPTPDF_DEBUG_CHAT_HTML === '1';
+}
+
 async function captureDebugChatPage(
   html: string,
   response: Response,
   finalUrl: string
 ) {
-  if (process.env.NODE_ENV !== 'development' || process.env.GPTPDF_DEBUG_CHAT_HTML !== '1') {
-    return;
-  }
+  if (!isDebugChatCaptureEnabled()) return;
 
   const diagnostics = {
     status: response.status,

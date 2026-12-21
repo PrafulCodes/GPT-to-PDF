@@ -1,15 +1,11 @@
 import puppeteer from 'puppeteer';
 import type { Browser, BrowserContext, Page } from 'puppeteer';
-// @sparticuz/chromium-min does NOT bundle the binary — it downloads it at runtime
-// from the URL passed to executablePath(). This keeps the function under Vercel's 50MB limit.
-import chromium from '@sparticuz/chromium-min';
 import { load } from 'cheerio';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkRehype from 'remark-rehype';
 import rehypeStringify from 'rehype-stringify';
-import puppeteerCore from 'puppeteer-core';
 import fs from 'fs';
 import path from 'path';
 import { creatorName, creatorUrl, siteHost, siteUrl } from './branding';
@@ -95,7 +91,7 @@ const defaultTiming = (): PdfTiming => ({
 });
 
 let sharedBrowserPromise: Promise<Browser> | null = null;
-let cachedLaunchOptions: { options: any; serverless: boolean } | null = null;
+let cachedLaunchOptions: { options: any; configuredPath: string } | null = null;
 
 function escapeHtml(input: string): string {
   if (!input) return '';
@@ -646,25 +642,21 @@ export function getChromiumLaunchArgs(existingArgs: readonly string[] = []): str
 }
 
 async function getLaunchOptions() {
-  // Detect environment: prefer Vercel detection for production serverless
-  const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_URL);
+  const configuredPath =
+    process.env.CHROME_PATH ||
+    process.env.PUPPETEER_EXECUTABLE_PATH ||
+    '';
 
-  if (cachedLaunchOptions && cachedLaunchOptions.serverless === isVercel) return cachedLaunchOptions.options;
+  if (cachedLaunchOptions?.configuredPath === configuredPath) {
+    return cachedLaunchOptions.options;
+  }
 
   let launchOptions: any = {
     defaultViewport: { width: 900, height: 1120 },
     timeout: 20_000,
-    // Keep Puppeteer's protocol deadline aligned with the route's 55s absolute
-    // budget. The outer deadline remains authoritative and fails sooner.
     protocolTimeout: 55_000,
     args: getChromiumLaunchArgs()
   };
-
-  const fs = require('fs');
-
-  const configuredPath =
-    process.env.CHROME_PATH ||
-    process.env.PUPPETEER_EXECUTABLE_PATH;
 
   if (configuredPath) {
     fs.accessSync(configuredPath, fs.constants.X_OK);
@@ -674,30 +666,10 @@ async function getLaunchOptions() {
       executablePath: configuredPath,
       headless: true
     };
-  } else if (isVercel) {
-    // chromium-min requires a hosted binary URL.
-    // Set CHROMIUM_REMOTE_EXEC_PATH on Vercel to the GitHub releases tar URL for v133:
-    // https://github.com/Sparticuz/chromium/releases/download/v133.0.0/chromium-v133.0.0-pack.tar
-    const remoteUrl = process.env.CHROMIUM_REMOTE_EXEC_PATH ||
-      'https://github.com/Sparticuz/chromium/releases/download/v133.0.0/chromium-v133.0.0-pack.tar';
-
-    const executablePath = await chromium.executablePath(remoteUrl);
-
-    if (!executablePath) {
-      throw new Error('Chromium executablePath missing — check CHROMIUM_REMOTE_EXEC_PATH env var');
-    }
-
-    launchOptions = {
-      ...launchOptions,
-      args: getChromiumLaunchArgs(chromium.args),
-      executablePath,
-      headless: true
-    };
   } else {
-    // Local development: prefer puppeteer's bundled Chromium (no executablePath)
-    // Probe common local Chrome installs if present, but do not require them.
+    // Prefer an installed browser locally. If none is found, Puppeteer uses the
+    // compatible browser downloaded during dependency installation.
     const possible = [
-      process.env.CHROME_PATH,
       'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
       'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
       '/usr/bin/google-chrome',
@@ -716,32 +688,21 @@ async function getLaunchOptions() {
     }
 
     if (found) {
-      // Use system Chrome if available (local)
       launchOptions = { ...launchOptions, executablePath: found, headless: true };
     } else {
-      // Use bundled Chromium shipped with puppeteer
       launchOptions = { ...launchOptions, headless: true };
     }
   }
 
-  cachedLaunchOptions = { options: launchOptions, serverless: isVercel };
+  cachedLaunchOptions = { options: launchOptions, configuredPath };
   return launchOptions;
 }
-
 
 async function getSharedBrowser(): Promise<Browser> {
   if (!sharedBrowserPromise) {
     const launching = (async () => {
       const launchOptions = await getLaunchOptions();
-
-      let browser: any;
-      if (Boolean(process.env.VERCEL || process.env.VERCEL_URL)) {
-        // Use puppeteer-core in serverless environments
-        browser = await puppeteerCore.launch(launchOptions as any);
-      } else {
-        // Local development: use full puppeteer (bundled Chromium)
-        browser = await puppeteer.launch(launchOptions as any);
-      }
+      const browser = await puppeteer.launch(launchOptions as any);
 
       browser.on('disconnected', () => {
         if (sharedBrowserPromise === launching) {

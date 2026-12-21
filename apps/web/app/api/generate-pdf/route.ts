@@ -48,8 +48,10 @@ export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
   const userAgent = getUserAgent(req);
   const fingerprint = getRequestFingerprint(ip, userAgent);
-  const country = req.headers.get('x-vercel-ip-country') || 'Unknown';
-  const city = req.headers.get('x-vercel-ip-city') || 'Unknown';
+  // Geography stays unavailable until the hosting provider documents trusted,
+  // edge-sanitized location headers.
+  const country = 'Unknown';
+  const city = 'Unknown';
   const referrer = req.headers.get('referer') || 'Direct';
   const errorResponse = (status: number, payload: Record<string, unknown>, headers?: Record<string, string>) =>
     jsonError(status, payload, {

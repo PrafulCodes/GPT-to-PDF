@@ -13,7 +13,6 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-PAL-5267df?style=for-the-badge" alt="PAL License"></a>
   <img src="https://img.shields.io/badge/Next.js-15-black?style=for-the-badge&logo=next.js" alt="Next.js 15">
   <img src="https://img.shields.io/badge/TypeScript-5.x-3178c6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript">
-  <a href="https://vercel.com"><img src="https://img.shields.io/badge/Deployed%20on-Vercel-black?style=for-the-badge&logo=vercel" alt="Deployed on Vercel"></a>
   <a href="https://www.gpttopdf.site"><img src="https://img.shields.io/badge/Live%20Demo-Visit-6366f1?style=for-the-badge" alt="Live demo"></a>
 </p>
 
@@ -25,7 +24,7 @@ GPT to PDF is an open-source Next.js web app and API that fetches public ChatGPT
 - Create polished PDFs with considered typography and responsive layouts.
 - Render Markdown, code blocks, syntax highlighting, and mathematical notation.
 - Work on mobile and desktop, with no login or browser extension required.
-- Generate PDFs server-side using headless Chromium for serverless environments.
+- Generate PDFs server-side using sandboxed headless Chromium in a container.
 - Find the project through an SEO-optimized landing page.
 
 ##  Tech Stack
@@ -33,8 +32,8 @@ GPT to PDF is an open-source Next.js web app and API that fetches public ChatGPT
 | Area | Technologies |
 | --- | --- |
 | Frontend | Next.js 15 (App Router), TypeScript, Tailwind CSS, shadcn/ui |
-| API and PDF generation | Next.js API routes, Puppeteer / puppeteer-core, @sparticuz/chromium |
-| Deployment | Vercel (recommended) |
+| API and PDF generation | Next.js API routes and sandboxed Puppeteer/Chromium |
+| Deployment | Docker/OCI container on QuickTane |
 
 ##  Installation
 
@@ -70,10 +69,16 @@ GPT to PDF is an open-source Next.js web app and API that fetches public ChatGPT
 
 Create a `.env` file or configure these variables in your deployment platform:
 
-- `NEXT_PUBLIC_SITE_URL` — canonical site URL used for SEO and metadata links.
-- `VERCEL_URL` — set automatically by Vercel; useful for absolute URLs.
+- `DATABASE_URL` — Neon PostgreSQL connection string.
+- `RATE_LIMIT_SECRET` — production secret containing at least 32 characters.
+- `TRUST_PROXY_HOPS` — keep `0` until the provider confirms forwarding-header sanitization.
+- `NEXT_PUBLIC_SITE_URL` — canonical staging or production URL.
+- `CHROME_PATH` — Chromium executable used by the production container.
+- `PUPPETEER_EXECUTABLE_PATH` — optional browser-path fallback.
+- `DEPLOYMENT_VERSION` — optional release identifier used in operational logs.
+- `GPTPDF_DEBUG_CHAT_HTML` — local diagnostic capture; ignored in production.
 
-The core public-share conversion flow requires no secret keys. If you add analytics or rate limiting, configure any relevant keys here.
+See `.env.example` for defaults and optional rate-limit budgets.
 
 ##  Project Structure
 
@@ -173,5 +178,5 @@ Created by **Praful Mohite**.
 
 ##  Implementation Notes
 
-- Uses `puppeteer-core` and `@sparticuz/chromium` for headless Chrome compatible with Vercel serverless.
+- Uses Puppeteer with sandboxed Chromium inside the production container.
 - The parser uses heuristics because OpenAI markup can change; error handling is included.
