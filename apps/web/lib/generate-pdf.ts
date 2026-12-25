@@ -169,6 +169,7 @@ function stylizeAcademicHtml(html: string): string {
     const node = $(element);
     const text = node.text().replace(/\s+/g, ' ').trim();
 
+    if (node.children().length) return;
     const stepMatch = text.match(/^Step\s+(\d+)\s*[:.-]?\s*(.*)$/i);
     if (stepMatch) {
       const stepNumber = stepMatch[1];
@@ -298,9 +299,9 @@ function renderMathTokens(source: string, guard?: () => void) {
   };
 
   while (index < source.length) {
-    if (source.startsWith('$$', index)) {
+    if (source.startsWith('$$', index) && source[index - 1] !== '\\') {
       const match = findDelimitedMath(source, index + 2, '$$');
-      if (match) {
+      if (match && !/CHATGPT_PDF_CODE_\d+_TOKEN|\n[ \t]*\n/.test(match.content)) {
         addToken(match.content, true);
         index = match.end;
         continue;
@@ -322,11 +323,25 @@ function renderMathTokens(source: string, guard?: () => void) {
         continue;
       }
     }
-    if (source[index] === '$' && source[index - 1] !== '\\' && source[index + 1] !== '$') {
-      const match = findDelimitedMath(source, index + 1, '$');
-      if (match && !/^\s*\d/.test(match.content)) {
-        addToken(match.content, false);
-        index = match.end;
+    if (source[index] === '$' && source[index - 1] !== '\\' &&
+        source[index - 1] !== '$' && source[index + 1] !== '$' &&
+        !/\s/.test(source[index + 1] || ' ')) {
+      // A single dollar must close on this line, before a display or code fence.
+      let end = index + 1;
+      while (end < source.length && source[end] !== '\n') {
+        if (source[end] === '\\' && source[end + 1] === '$') {
+          end += 2;
+          continue;
+        }
+        if (source[end] === '$') break;
+        end++;
+      }
+      const content = source.slice(index + 1, end);
+      if (source[end] === '$' && source[end + 1] !== '$' &&
+          !/\s$/.test(content) && !/CHATGPT_PDF_CODE_\d+_TOKEN/.test(content) &&
+          !(/^\d/.test(content) && /\d/.test(source[end + 1] || ''))) {
+        addToken(content, false);
+        index = end + 1;
         continue;
       }
     }
@@ -369,8 +384,8 @@ export async function markdownToHtml(
   for (const mathToken of tokenized.tokens) {
     const escapedToken = mathToken.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const displayPattern = new RegExp(`<p>\\s*${escapedToken}\\s*</p>`, 'g');
-    html = html.replace(displayPattern, mathToken.html);
-    html = html.replace(new RegExp(escapedToken, 'g'), mathToken.html);
+    html = html.replace(displayPattern, () => mathToken.html);
+    html = html.replace(new RegExp(escapedToken, 'g'), () => mathToken.html);
   }
 
   return html;
@@ -390,7 +405,11 @@ function getKatexCss(): string {
   if (cachedKatexCss !== null) return cachedKatexCss;
 
   try {
-    const cssPath = require.resolve('katex/dist/katex.min.css');
+    // Both the monorepo and Next standalone place packages above apps/web.
+    const cssPath = ['.', '..', '../..']
+      .map(base => path.resolve(process.cwd(), base, 'node_modules/katex/dist/katex.min.css'))
+      .find(candidate => fs.existsSync(candidate));
+    if (!cssPath) throw new Error('Missing KaTeX stylesheet');
     const css = fs.readFileSync(cssPath, 'utf8');
     const cssDirectory = path.dirname(cssPath);
 
@@ -416,7 +435,7 @@ function getKatexCss(): string {
       }
     );
 
-    cachedKatexCss = compactCss.replace(/url\((['"]?)(fonts\/[^)'"]+)\1\)/g, (match, _quote: string, relativePath: string) => {
+    const embedded = compactCss.replace(/url\((['"]?)(fonts\/[^)'"]+)\1\)/g, (match, _quote: string, relativePath: string) => {
       const fontPath = path.join(cssDirectory, relativePath);
       if (!fs.existsSync(fontPath)) return match;
 
@@ -429,11 +448,15 @@ function getKatexCss(): string {
       const font = fs.readFileSync(fontPath).toString('base64');
       return `url(data:${mimeType};base64,${font})`;
     });
-  } catch {
-    cachedKatexCss = '';
+    if (!embedded.includes('data:font/woff2') || !embedded.includes('.vlist') ||
+        /url\(['"]?fonts\//.test(embedded)) {
+      throw new Error('Incomplete KaTeX assets');
+    }
+    cachedKatexCss = embedded;
+    return embedded;
+  } catch (cause) {
+    throw new Error('PDF math assets unavailable', { cause });
   }
-
-  return cachedKatexCss;
 }
 
 // Load once at module init (sync, small file) so both buildHtml and generatePdf share it.
@@ -607,6 +630,13 @@ export async function buildHtml(conv: CanonicalDocument, deadline: PdfDeadline, 
     .msg .body :where(.katex){white-space:nowrap;font-size:1em}
     .msg .body :where(.katex-display > .katex){display:block}
     .msg .body :where(pre,.katex-display,.math-block){break-inside:avoid;page-break-inside:avoid}
+    .msg .body :where(h1,h2,h3,h4,h5,h6){break-after:avoid}
+    .msg .body :where(tr){break-inside:avoid}
+    .msg .body :where(thead){display:table-header-group}
+    .msg .body :where(pre){overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere}
+    .msg .body :where(.math-block,.katex-display){overflow:visible}
+    .msg .body :where(.katex-display > .katex){white-space:normal}
+    .msg .body :where(.katex-display .base){white-space:nowrap}
     /* NOTE: No @page rule here — margins are controlled exclusively by Puppeteer's
        page.pdf() options so there is a single authoritative source of truth.
        The bottom margin is sized to exactly hold the footerTemplate height,
@@ -947,7 +977,13 @@ export async function generatePdf(
     timing.pageRenderMs = Date.now() - renderStart;
 
     await runWithDeadline(() => ownedPage.evaluate(async () => {
-      if (document.fonts) await document.fonts.ready;
+      if (document.fonts) {
+        await document.fonts.ready;
+        if (document.querySelector('.katex') &&
+            !(await document.fonts.load('16px KaTeX_Main')).length) {
+          throw new Error('KaTeX_Main unavailable in Chromium');
+        }
+      }
       const mathErrors = document.querySelectorAll('.katex-error, mjx-merror');
       if (mathErrors.length > 0) {
         throw new Error(`KaTeX failed to render ${mathErrors.length} expression(s)`);

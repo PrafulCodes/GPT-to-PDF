@@ -506,3 +506,26 @@ test('adds --disable-dev-shm-usage once without adding --no-sandbox', () => {
   assert.equal(appendedArgs.filter((arg) => arg === '--disable-dev-shm-usage').length, 1);
   assert.equal(appendedArgs.includes('--no-sandbox'), false);
 });
+
+test('numeric inline TeX leaves the next heading, table and code intact', async () => {
+  const html = await markdownToHtml([
+    'For an object of mass \\(1\\text{ kg}\\).',
+    '', '\\[E=mc^2\\]', '', '### Scientific constants', '',
+    '| Symbol | Value |', '| --- | --- |', '| $c$ | $2.99\\times10^8$ |',
+    '', '```text', '+---+   $5', '```'
+  ].join('\n'));
+  assert.equal((html.match(/class="math-expression /g) || []).length, 3);
+  assert.match(html, /class="katex-display"/);
+  assert.match(html, /<h3>Scientific constants<\/h3>/);
+  assert.match(html, /<table>/);
+  assert.match(html, /\+---\+   \$5/);
+  assert.doesNotMatch(html, /CHATGPT_PDF_CODE_|GPTPDFMATH/);
+});
+
+test('unmatched price cannot consume a following display or heading', async () => {
+  const html = await markdownToHtml('Cost $5\n\n$$x^2$$\n\n## Results\n\n$x$');
+  assert.match(html, /Cost \$5/);
+  assert.match(html, /class="katex-display"/);
+  assert.match(html, /<h2>Results<\/h2>/);
+  assert.equal((html.match(/class="katex"/g) || []).length, 2);
+});

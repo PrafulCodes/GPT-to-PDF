@@ -14,7 +14,9 @@
     "dev": "turbo dev",
     "build": "turbo build",
     "lint": "turbo lint",
-    "db:verify": "npm run --workspace=@repo/db verify"
+    "db:verify": "npm run --workspace=@repo/db verify",
+    "postinstall": "node scripts/patch-domutils.mjs",
+    "dev:local": "node --env-file=.env node_modules/next/dist/bin/next dev apps/web"
   },
   "devDependencies": {
     "turbo": "^2.0.4",
@@ -26,6 +28,7 @@
     },
     "katex": "0.18.2",
     "parse5": "8.1.1",
-    "css-what": "8.1.0"
+    "css-what": "8.1.0",
+    "domutils": "4.1.2"
   }
 }

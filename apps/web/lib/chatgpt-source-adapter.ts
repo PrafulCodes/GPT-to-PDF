@@ -183,7 +183,10 @@ export function chatGptSourceToCanonicalDocument(
 ): CanonicalDocument {
   const messages: CanonicalMessage[] = sourceMessages
     .map((message) => {
-      const markdown = chatGptHtmlToMarkdown(message.html);
+      const raw = chatGptHtmlToMarkdown(message.html);
+      const markdown = message.role === 'assistant'
+        ? raw.replace(/^Log in to view this content\.(?=#{1,6}\s)/, '')
+        : raw;
       return {
         role: message.role,
         blocks: markdown ? [{ type: 'markdown' as const, markdown }] : []
