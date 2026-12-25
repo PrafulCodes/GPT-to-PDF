@@ -42,17 +42,17 @@ GPT to PDF is an open-source Next.js web app and API that fetches public ChatGPT
 The Next.js application and Chromium run in one container. The server reuses the browser process and creates an isolated browser context for each export. PostgreSQL stores the shared rate limits, daily request budgets, export totals and counter checkpoints.
 
 ```mermaid
-flowchart TD
-    User[Browser] -->|Public share URL| API
-    subgraph Container[Application container]
-        API[Next.js API] --> Parser[Conversation parser]
-        Parser -->|Structured messages| Renderer[Markdown and math renderer]
-        Renderer -->|Printable HTML| Chrome[Puppeteer and Chromium]
-        Chrome -->|PDF| API
-    end
-    API <-->|Fetch public conversation| ChatGPT[ChatGPT share page]
-    API <-->|Rate limits and export statistics| DB[(Neon PostgreSQL)]
-    API -->|PDF download| User
+graph TD
+    A["User Browser"] --> B["Next.js API"]
+    B --> C["URL Validation and Rate Limiting"]
+    C --> D["ChatGPT Public Conversation"]
+    D --> E["Conversation Parser"]
+    E --> F["Markdown and Math Renderer"]
+    F --> G["Puppeteer and Chromium"]
+    G --> H["PDF Download"]
+    H --> A
+    B --> I["Neon PostgreSQL"]
+    I --> B
 ```
 
 The server checks share URLs, DNS results and redirects before fetching content. It limits response size, concurrent work and rendering time. Chromium blocks external network requests during PDF rendering.
