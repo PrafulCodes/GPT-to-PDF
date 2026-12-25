@@ -9,6 +9,13 @@
 </p>
 
 <p align="center">
+  <strong>Infrastructure sponsored by</strong>
+  <a href="https://quicktane.com"><strong>QuickTane</strong></a>
+  <br>
+  <sub>Special thanks to QuickTane for supporting GPTtoPDF with cloud hosting and helping us keep PDF exports accessible to everyone.</sub>
+</p>
+
+<p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/Open%20Source-Yes-2ea44f?style=for-the-badge" alt="Open source"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-PAL-5267df?style=for-the-badge" alt="PAL License"></a>
   <img src="https://img.shields.io/badge/Next.js-15-black?style=for-the-badge&logo=next.js" alt="Next.js 15">
