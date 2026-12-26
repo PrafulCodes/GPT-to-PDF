@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const CANONICAL_HOST = 'www.gpttopdf.site';
+const STAGING_HOST = 'gpt-to-pdf-rdijda.quicktane.app';
 
 export function middleware(request: NextRequest) {
   if (request.nextUrl.pathname === '/api/health') {
@@ -21,11 +22,14 @@ export function middleware(request: NextRequest) {
     .trim()
     .toLowerCase();
 
+  const isStaging = host === STAGING_HOST;
+  const targetHost = isStaging ? STAGING_HOST : CANONICAL_HOST;
+
   let changed = false;
 
-  if (host !== CANONICAL_HOST || protocol !== 'https') {
+  if (host !== targetHost || protocol !== 'https') {
     url.protocol = 'https:';
-    url.hostname = CANONICAL_HOST;
+    url.hostname = targetHost;
     url.port = '';
     changed = true;
   }
@@ -45,10 +49,19 @@ export function middleware(request: NextRequest) {
   }
 
   if (changed) {
+    url.hostname = targetHost;
+    url.protocol = 'https:';
+    url.port = '';
     return NextResponse.redirect(url, 308);
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+
+  if (isStaging) {
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  }
+
+  return response;
 }
 
 export const config = {
