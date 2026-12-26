@@ -83,6 +83,17 @@ export function parseTrustedProxyHops(raw = process.env.TRUST_PROXY_HOPS): numbe
 }
 
 export function getClientIp(req: RequestLike) {
+  // Enable only behind ingress that overwrites CF-Connecting-IP on every
+  // untrusted path. Direct access must be restricted to trusted callers.
+  if (process.env.NODE_ENV === 'production') {
+    const source = process.env.GPTPDF_CLIENT_IP_SOURCE;
+    if (source === 'cloudflare') {
+      const ip = req.headers.get('cf-connecting-ip')?.trim();
+      return ip && !ip.includes('%') && isIP(ip) ? ip : 'unknown';
+    }
+    if (source && source !== 'xff') return 'unknown';
+  }
+
   const trustedHops = parseTrustedProxyHops();
   if (trustedHops > 0) {
     const rawForwardedFor = req.headers.get('x-forwarded-for');
