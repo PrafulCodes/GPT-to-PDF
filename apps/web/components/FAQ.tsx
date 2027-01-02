@@ -55,6 +55,7 @@ export default function FAQ() {
 
       <style>{`
         .faq-section {
+          width: calc(100% - 32px);
           max-width: 920px;
           margin: clamp(88px, 10vw, 128px) auto 0;
           padding: clamp(20px, 2.4vw, 30px);
