@@ -64,15 +64,12 @@ export default function SupportPage() {
       <main className="px-4 py-12">
         <div className="mx-auto max-w-3xl space-y-10">
           <header className="space-y-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--color-text-tertiary)]">
-              Support
-            </p>
             <h1 className="text-3xl font-extrabold tracking-tight text-[var(--color-text-primary)] sm:text-4xl">
               Support GPTtoPDF
             </h1>
             <p className="text-base leading-relaxed text-[var(--color-text-secondary)] sm:text-lg">
-              GPTtoPDF is free and open-source. Every feature—including math rendering, code blocks,
-              and tables—remains completely free without limits or signups. Contributions are 100%
+              GPTtoPDF is free and open-source. Every feature, including math rendering, code blocks,
+              and tables, remains completely free without limits or signups. Contributions are 100%
               optional and help cover the real cost of running the service.
             </p>
           </header>
