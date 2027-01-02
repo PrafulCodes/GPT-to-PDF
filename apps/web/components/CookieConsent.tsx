@@ -11,16 +11,26 @@ export default function CookieConsent() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    let shouldShow = true;
     try {
       const decision = window.localStorage.getItem(CONSENT_KEY);
-      setVisible(decision !== 'accepted' && decision !== 'essential');
+      shouldShow = decision !== 'accepted' && decision !== 'essential';
     } catch {
-      setVisible(true);
+      shouldShow = true;
     }
+
+    const timer = shouldShow
+      ? window.setTimeout(() => {
+          setVisible(true);
+        }, 5000)
+      : undefined;
 
     const reopen = () => setVisible(true);
     window.addEventListener(CONSENT_REOPEN_EVENT, reopen);
-    return () => window.removeEventListener(CONSENT_REOPEN_EVENT, reopen);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener(CONSENT_REOPEN_EVENT, reopen);
+    };
   }, []);
 
   if (!visible) return null;
